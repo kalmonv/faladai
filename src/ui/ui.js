@@ -6,8 +6,7 @@
 import { h, pedirTexto, hora, corDe, tamanhoLegivel, abrirSeletorEmoji } from './dom.js';
 import { canaisVisiveis, nomeDe } from '../core/estado.js';
 import { curta } from '../core/identidade.js';
-
-const AUTO_BAIXAR_ATE = 25 * 1024 * 1024; // imagens/áudio/vídeo até 25 MB baixam sozinhos
+import { abrirConfiguracoes } from './configuracoes.js';
 
 export function montarUI(raiz, app) {
   const ui = { grupo: null, canal: null, pendentes: [], foco: null, respondendo: null }; // respondendo = id da mensagem
@@ -243,7 +242,7 @@ export function montarUI(raiz, app) {
           ? h('button', { class: 'mini', disabled: true, title: 'Sem microfone — use "Tentar de novo" no painel de voz', text: '🚫' })
           : h('button', { class: 'mini', title: app.voz.mudo ? 'Ativar microfone' : 'Silenciar microfone', text: app.voz.mudo ? '🔇' : '🎤', onclick: () => app.voz.alternarMudo() }),
         h('button', { class: 'mini', title: app.voz.surdo ? 'Voltar a ouvir' : 'Ensurdecer', text: app.voz.surdo ? '🔕' : '🎧', onclick: () => app.voz.alternarSurdo() }),
-        h('button', { class: 'mini', title: 'Mudar apelido', text: '✎', onclick: mudarNome }),
+        h('button', { class: 'mini', title: 'Configurações', text: '⚙', onclick: () => abrirConfiguracoes(app) }),
       ),
     );
     marcarFalantes();
@@ -285,8 +284,32 @@ export function montarUI(raiz, app) {
           text: '🖥 Tela',
           onclick: () => usarMidia(() => app.voz.alternarTela(), 'tela'),
         }),
+        botaoSupressao(),
       ),
     );
+  }
+
+  function botaoSupressao() {
+    const v = app.voz;
+    // Ligado mas sem conseguir filtrar (navegador sem suporte, falha ao carregar...): avisa e usa a nativa.
+    const falhou = v.supressaoAvancada && !v.filtroAtivo && !!v.microfone;
+    const titulo = !v.supressaoAvancada
+      ? 'Supressão de ruído avançada (IA/RNNoise): desligada — usando a do navegador. Clique para ligar.'
+      : falhou
+        ? `Supressão avançada indisponível (${v.erroFiltro ?? 'erro'}) — usando a do navegador.`
+        : 'Supressão de ruído avançada (IA/RNNoise): ligada. Remove teclado, ventilador e barulho de fundo. Clique para desligar.';
+    return h('button', {
+      class: 'btn-voz' + (v.supressaoAvancada ? (falhou ? ' alerta' : ' ligado') : ''),
+      title: titulo,
+      text: falhou ? '⚠ Ruído' : '✨ Ruído',
+      onclick: async () => {
+        try {
+          await v.alternarSupressao();
+        } catch (err) {
+          alert(`Não foi possível trocar a supressão de ruído: ${err.message}`);
+        }
+      },
+    });
   }
 
   async function usarMidia(fn, oque) {
@@ -433,10 +456,6 @@ export function montarUI(raiz, app) {
     if (tipo === 'texto') selecionar(grupoId, id);
   }
 
-  async function mudarNome() {
-    const novo = await pedirTexto('Seu apelido', { valor: app.nome ?? '', botao: 'Salvar' });
-    if (novo) await app.definirNome(novo);
-  }
 
   // ---------- coluna 3: mensagens ----------
 
@@ -492,7 +511,7 @@ export function montarUI(raiz, app) {
 
     app.arquivoLocal(a.hash).then((local) => {
       if (local) mostrar(local.blob);
-      else if (midia && a.tamanho <= AUTO_BAIXAR_ATE) baixar();
+      else if (midia && app.config.get('autoBaixarMidia') && a.tamanho <= app.config.get('limiteAutoBaixarMB') * 1024 * 1024) baixar();
       else el.replaceChildren(cartao(h('button', { class: 'btn', text: 'Baixar', onclick: baixar })));
     });
     return el;
@@ -502,10 +521,16 @@ export function montarUI(raiz, app) {
     const estado = g?.estado;
     const canal = estado?.canais.get(ui.canal);
     cabecalho.replaceChildren(h('span', { text: canal ? '# ' + canal.nome : '' }));
-    const ativo = !!canal && !canal.apagado;
+    // Identidade restaurada de backup: só pode publicar depois de sincronizar (ver App.restaurarIdentidade).
+    const aguardando = !!g?.precisaSync;
+    const ativo = !!canal && !canal.apagado && !aguardando;
     entrada.disabled = !ativo;
     btnAnexo.disabled = !ativo;
-    entrada.placeholder = canal ? `Conversar em #${canal.nome}` : 'Escolha um canal';
+    entrada.placeholder = aguardando
+      ? 'Aguardando sincronizar com alguém do grupo para poder enviar…'
+      : canal
+        ? `Conversar em #${canal.nome}`
+        : 'Escolha um canal';
 
     // Só redesenha a lista se algo nela pode ter mudado.
     if (!rolarParaFim && estado === ultimo.estado && ui.canal === ultimo.canal) return;

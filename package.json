@@ -2,7 +2,7 @@
   "name": "faladai",
   "version": "0.1.0",
   "scripts": {
-    "test": "vitest run",
+    "test": "node scripts/vitest.mjs run",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
@@ -10,6 +10,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "dexie": "^4.4.7",
     "peerlink": "github:kalmonv/peerlink"
   },

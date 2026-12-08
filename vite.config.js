@@ -11,6 +11,19 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
+      workbox: {
+        // O RNNoise (.wasm + worklet, ~370 KB) não entra no precache: só é baixado por quem entra
+        // em voz com a supressão avançada ligada, e aí fica em cache para as próximas vezes.
+        globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
+        globIgnores: ['**/workletProcessor-*.js'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/(rnnoise.*\.wasm|workletProcessor-.*\.js)$/,
+            handler: 'CacheFirst',
+            options: { cacheName: 'rnnoise', expiration: { maxEntries: 10 } },
+          },
+        ],
+      },
       manifest: {
         name: 'faladai',
         short_name: 'faladai',

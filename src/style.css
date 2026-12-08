@@ -270,3 +270,85 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 }
 .aviso-mic .btn { flex: none; font-size: 12px; padding: 3px 8px; }
 .mini:disabled { opacity: .5; cursor: default; }
+.btn-voz.alerta { background: #f0b23233; color: #f0b232; }
+
+/* ---------- configurações ---------- */
+.config-tela { position: fixed; inset: 0; z-index: 15; display: flex; background: var(--fundo-2); }
+.config-lateral { flex: 1 0 200px; display: flex; justify-content: flex-end; background: var(--fundo-1); overflow-y: auto; }
+.config-nav { width: 220px; padding: 60px 8px 20px 20px; display: flex; flex-direction: column; gap: 2px; }
+.config-nav-titulo { padding: 6px 10px; font-size: 12px; font-weight: 700; color: var(--texto-fraco); }
+.config-nav-item { text-align: left; padding: 8px 10px; border-radius: 4px; color: var(--texto-fraco); }
+.config-nav-item:hover { background: var(--fundo-3); color: var(--texto); }
+.config-nav-item.ativo { background: #404249; color: #fff; }
+.config-principal { flex: 1 1 800px; position: relative; display: flex; min-width: 0; }
+.config-conteudo { width: 100%; max-width: 740px; padding: 60px 40px 80px; overflow-y: auto; }
+.config-conteudo h1 { font-size: 20px; margin: 0 0 20px; }
+.config-fechar {
+  position: absolute; top: 60px; right: 40px; width: 36px; height: 36px; border-radius: 50%;
+  border: 2px solid var(--texto-fraco); color: var(--texto-fraco); font-size: 16px;
+}
+.config-fechar:hover { border-color: var(--texto); color: var(--texto); }
+.config-bloco { padding: 20px 0; border-bottom: 1px solid #3f4147; display: flex; flex-direction: column; gap: 10px; }
+.config-bloco h2 { margin: 0; font-size: 12px; font-weight: 700; color: var(--texto-fraco); text-transform: uppercase; }
+.config-ajuda { margin: 0; font-size: 13px; color: var(--texto-fraco); }
+.config-aviso { margin: 0; font-size: 13px; padding: 8px 10px; border-radius: 4px; }
+.config-aviso.alerta { background: #f0b2321a; color: #f0b232; }
+.config-aviso.erro { background: #da373c26; color: #fa777c; }
+.config-linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.config-coluna { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.config-coluna > input, .config-coluna > textarea { width: 100%; }
+.config-tela input:not([type=checkbox]), .config-tela select, .config-tela textarea {
+  padding: 9px 10px; border: 0; border-radius: 4px; background: var(--fundo-0); color: var(--texto); font: inherit;
+}
+.config-linha input:not([type=checkbox]) { flex: 1; min-width: 160px; }
+.config-codigo { font-family: ui-monospace, Consolas, monospace; font-size: 12px; resize: vertical; word-break: break-all; }
+.config-chave { padding: 6px 10px; border-radius: 4px; background: var(--fundo-0); font-size: 13px; }
+.config-campo { display: flex; flex-direction: column; gap: 6px; width: 100%; font-size: 13px; color: var(--texto-fraco); }
+.config-campo select { color: var(--texto); }
+.config-numero { width: 100px; }
+.btn.sec { background: var(--fundo-3); color: var(--texto); }
+.btn.perigo { background: var(--perigo); }
+.btn:disabled { opacity: .4; cursor: default; filter: none; }
+.config-tela .btn { padding: 8px 14px; font-size: 14px; }
+.config-tela .btn.mini-btn { padding: 3px 8px; font-size: 12px; }
+
+/* interruptor (checkbox estilizado) */
+.config-interruptor { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; cursor: pointer; position: relative; }
+.config-interruptor .rotulo { font-size: 15px; }
+.config-interruptor input { position: absolute; opacity: 0; pointer-events: none; }
+.config-interruptor .trilho { flex: none; width: 40px; height: 24px; border-radius: 12px; background: #80848e; position: relative; transition: background .15s; }
+.config-interruptor .trilho::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s;
+}
+.config-interruptor input:checked + .trilho { background: #23a55a; }
+.config-interruptor input:checked + .trilho::after { transform: translateX(16px); }
+.config-interruptor input:focus-visible + .trilho { outline: 2px solid var(--destaque); outline-offset: 2px; }
+
+/* listas de trackers / ICE */
+.config-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border-radius: 4px; background: var(--fundo-1); }
+.config-item code { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selo { font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--fundo-3); color: var(--texto-fraco); }
+.config-resultado { font-size: 12px; color: var(--texto-fraco); white-space: nowrap; }
+.config-resultado.ok { color: #23a55a; }
+.config-resultado.falha { color: #fa777c; }
+.config-diag { width: 100%; padding: 8px 10px; border-radius: 4px; background: var(--fundo-1); }
+.config-diag-peer { font-size: 13px; padding: 2px 0 0 12px; color: var(--texto-fraco); }
+.config-salvar {
+  position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; justify-content: flex-end;
+  margin-top: 16px; padding: 0; background: var(--fundo-0); border-radius: 6px;
+}
+.config-salvar:not(:empty) { padding: 10px 12px; box-shadow: 0 4px 16px #000a; }
+.config-salvar span { flex: 1; }
+
+/* medidor (teste de microfone, espaço usado) */
+.medidor { width: 100%; height: 8px; border-radius: 4px; background: var(--fundo-0); overflow: hidden; }
+.medidor-nivel { width: 0%; height: 100%; background: #23a55a; transition: width .08s; }
+
+@media (max-width: 700px) {
+  .config-tela { flex-direction: column; }
+  .config-lateral { flex: none; justify-content: flex-start; }
+  .config-nav { width: 100%; flex-direction: row; overflow-x: auto; padding: 12px; }
+  .config-nav-titulo { display: none; }
+  .config-conteudo { padding: 20px 16px 80px; }
+  .config-fechar { position: fixed; top: 10px; right: 10px; z-index: 1; background: var(--fundo-2); }
+}

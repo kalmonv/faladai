@@ -14,8 +14,12 @@ export function abrirBanco(perfil = 'principal') {
     entradas: 'id, g, [g+autor+seq], [g+hlc]',
   });
   db.version(2).stores({
-    // { hash, blob, mime, nome } — conteúdo dos anexos, endereçado pelo SHA-256
+    // { hash, blob, mime, nome, origem: 'enviado'|'baixado' } — conteúdo dos anexos, endereçado pelo SHA-256
     arquivos: 'hash',
+  });
+  db.version(3).stores({
+    // { chave: 'prefs', ...preferências } — configurações deste perfil
+    config: 'chave',
   });
   return db;
 }

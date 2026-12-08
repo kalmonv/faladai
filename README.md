@@ -7,7 +7,7 @@ Chat no estilo Discord, 100% P2P (WebRTC via [peerlink](https://github.com/kalmo
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm test         # testes do núcleo e do app (rede simulada em memória)
+npm test         # testes do núcleo e do app (rede simulada em memória); use npm test, não npx vitest (ver scripts/vitest.mjs)
 npm run build    # PWA em dist/
 ```
 
@@ -41,6 +41,20 @@ Cada `?perfil=` tem identidade e banco próprios:
 - **Vídeo e tela**: dentro de um canal de voz, câmera (640×360, 24 fps) e tela (até 15 fps, com som da aba quando
   o navegador permite) viram sessões `sendMedia` separadas, com `meta.tipo` = `camera` | `tela`. A presença anuncia
   o que cada um tem ligado. Em malha, cada vídeo é enviado uma vez por participante: pense em ~4 pessoas com câmera.
+
+- **Supressão de ruído**: botão **✨ Ruído** no painel de voz. Ligado (padrão no desktop), o microfone passa pelo
+  RNNoise (IA, WebAssembly num AudioWorklet, via `@sapphi-red/web-noise-suppressor`) e a supressão nativa é desligada;
+  desligado, ou se o RNNoise não puder rodar, usa a do navegador. O `.wasm` (~115 KB gzip) só é baixado na primeira
+  vez que é usado — `src/app/supressor.js`.
+
+- **Configurações** (⚙ no rodapé) — `src/ui/configuracoes.js`, salvas por perfil no IndexedDB (`src/app/config.js`):
+  - *Perfil e identidade*: apelido, chave pública, **backup** (código com a chave privada e os grupos, cifrado com
+    senha via PBKDF2 + AES-GCM) e **restauração**, proteção dos dados (`navigator.storage.persist()`).
+    Ao restaurar, cada grupo só aceita novas mensagens depois de sincronizar com alguém, para não repetir `seq`.
+  - *Voz e vídeo*: RNNoise, microfone/alto-falante/câmera, teste de microfone.
+  - *Conexão*: trackers extras (somados aos padrão), servidores STUN/TURN com teste, "esconder meu IP"
+    (só TURN) e diagnóstico por peer (latência, conexão direta ou via TURN).
+  - *Armazenamento*: espaço usado, limpar anexos baixados (nunca os enviados), download automático.
 
 ### Voz em outros aparelhos
 

@@ -13,10 +13,26 @@
 
 import Peerlink from 'peerlink';
 import { faltantes, resumo, emLotes } from '../core/sync.js';
+import { TRACKERS_PADRAO } from './rede.js';
 import { RTC_CONFIG } from './ice.js';
 
 const INTERVALO_RESSINC_MS = 30_000;
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
+
+async function tipoDeConexao(peer) {
+  const pc = peer.peer?._pc;
+  if (!pc?.getStats) return null;
+  const stats = await pc.getStats();
+  let par = null;
+  stats.forEach((s) => {
+    if (s.type === 'transport' && s.selectedCandidatePairId) par = stats.get(s.selectedCandidatePairId);
+  });
+  if (!par) stats.forEach((s) => s.type === 'candidate-pair' && (s.selected || s.nominated) && s.state === 'succeeded' && (par ??= s));
+  if (!par) return null;
+  const local = stats.get(par.localCandidateId);
+  const remoto = stats.get(par.remoteCandidateId);
+  return local?.candidateType === 'relay' || remoto?.candidateType === 'relay' ? 'relay' : 'direta';
+}
 
 function estadoVoz(canal, d) {
   const voz = typeof canal === 'string' ? canal : null;
@@ -41,10 +57,18 @@ export class Sala extends EventTarget {
     this.downloads = new Map(); // hash -> { resolve, reject, aoProgresso }
     this.pl = null;
     this.timer = null;
+    this.trackersOk = new Set(); // trackers que já responderam
+    this.trackers ??= TRACKERS_PADRAO;
+    this.rtcConfig ??= RTC_CONFIG;
   }
 
   async iniciar() {
-    const pl = new Peerlink({ identifier: `faladai:${this.grupo}`, secret: this.secret, rtcConfig: RTC_CONFIG });
+    const pl = new Peerlink({
+      identifier: `faladai:${this.grupo}`,
+      secret: this.secret,
+      trackers: this.trackers,
+      rtcConfig: this.rtcConfig,
+    });
     this.pl = pl;
 
     pl.on('peerconnect', (peer) => {
@@ -62,6 +86,10 @@ export class Sala extends EventTarget {
     pl.on('media', (peer, stream, meta) =>
       this.dispatchEvent(new CustomEvent('midia', { detail: { peerId: peer.id, stream, meta } })),
     );
+    pl.on('trackerconnect', (url) => {
+      this.trackersOk.add(url);
+      this.mudou();
+    });
     pl.on('trackerwarning', (err) => console.debug('[sala] tracker', err.message));
     pl.on('error', (err) => console.warn('[sala]', err.code, err.message));
 
@@ -87,6 +115,7 @@ export class Sala extends EventTarget {
         return this.mudou();
       }
       case 'resumo': {
+        if (d.r && typeof d.r === 'object') this.dispatchEvent(new CustomEvent('resumo', { detail: { r: d.r } }));
         const lista = faltantes(await this.obterEntradas(), d.r);
         for (const lote of emLotes(lista)) await this.enviar(peer, { t: 'entradas', e: lote });
         return;
@@ -187,6 +216,22 @@ export class Sala extends EventTarget {
   }
 
   // ---------- estado ----------
+
+  /**
+   * Diagnóstico de cada peer: latência e tipo de conexão ('direta' | 'relay' | null se desconhecido).
+   * O tipo vem do RTCPeerConnection interno do peerlink (campo privado: se mudar, vira null).
+   */
+  async diagnostico() {
+    if (!this.pl) return [];
+    return Promise.all(
+      [...this.pl.peers.values()].map(async (peer) => ({
+        peerId: peer.id,
+        autor: this.presenca.get(peer.id)?.autor ?? null,
+        latencia: peer.latency || null,
+        conexao: await tipoDeConexao(peer).catch(() => null),
+      })),
+    );
+  }
 
   get conectados() {
     return this.pl ? this.pl.peers.size : 0;

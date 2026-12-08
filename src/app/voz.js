@@ -7,6 +7,12 @@
 //
 // Todo áudio recebido (microfone e áudio da tela) toca em elementos <audio> criados aqui;
 // a interface só mostra vídeo (sempre mudo).
+//
+// Supressão de ruído: com a opção "avançada" ligada, o microfone passa pelo RNNoise
+// (supressor.js) antes de ser enviado; desligada, ou se o RNNoise não puder rodar,
+// usa a supressão nativa do navegador.
+
+import { criarFiltroRnnoise, suportaRnnoise, TAXA_RNNOISE } from './supressor.js';
 
 const TIPOS = ['audio', 'camera', 'tela'];
 const LIMIAR_FALA = 0.015; // RMS acima disso = falando
@@ -15,31 +21,61 @@ const INTERVALO_MEDICAO_MS = 120;
 const CAMERA = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
 const TELA = { frameRate: { ideal: 15, max: 30 } };
 
-const MICROFONE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-
 /** Erros de microfone que permitem entrar só ouvindo (os demais impedem a entrada). */
 const ERROS_SEM_MIC = ['NotFoundError', 'NotAllowedError', 'NotReadableError', 'OverconstrainedError', 'SecurityError'];
 
 const chaveDe = (peerId, tipo) => `${peerId}|${tipo}`;
 
-async function pedirMicrofone() {
+/** Com RNNoise, a supressão nativa fica desligada para não filtrar duas vezes. O eco continua com o navegador. */
+async function pedirMicrofone({ ruidoNativo, deviceId }) {
   if (!navigator.mediaDevices?.getUserMedia) {
     // Contexto inseguro (http fora de localhost) ou navegador sem suporte.
     throw Object.assign(new Error('Este navegador não oferece acesso ao microfone aqui'), { name: 'SecurityError' });
   }
-  return navigator.mediaDevices.getUserMedia({ audio: MICROFONE, video: false });
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      autoGainControl: true,
+      noiseSuppression: ruidoNativo,
+      channelCount: 1,
+      sampleRate: { ideal: TAXA_RNNOISE }, // evita reamostragem (o Firefox exige a mesma taxa do contexto)
+      // "ideal": se o dispositivo escolhido sumir (desplugado), usa o padrão em vez de falhar.
+      ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
+    },
+    video: false,
+  });
+}
+
+/** AudioContext a 48 kHz (taxa do RNNoise); se o navegador recusar, usa a taxa padrão (o filtro cai para o nativo). */
+function criarContexto() {
+  try {
+    return new AudioContext({ sampleRate: TAXA_RNNOISE });
+  } catch {
+    return new AudioContext();
+  }
 }
 
 export class Voz extends EventTarget {
-  constructor(app) {
+  /**
+   * @param {object} app
+   * @param {object} [o]
+   * @param {(ctx: AudioContext, stream: MediaStream) => Promise<{stream: MediaStream, destruir(): void}>} [o.criarFiltro]
+   * @param {() => boolean} [o.suporta]
+   */
+  constructor(app, { criarFiltro = criarFiltroRnnoise, suporta = suportaRnnoise } = {}) {
     super();
     this.app = app;
+    this.criarFiltro = criarFiltro;
+    this.suporta = suporta;
     this.atual = null; // { grupo, canal }
     this.mudo = false;
     this.surdo = false;
     this.semMicrofone = false; // entrou só para ouvir (sem microfone, sem permissão ou microfone ocupado)
     this.motivoSemMic = null; // nome do erro (NotFoundError, NotAllowedError...)
-    this.local = { audio: null, camera: null, tela: null }; // MediaStreams deste aparelho
+    this.filtroAtivo = false; // o RNNoise está de fato filtrando o microfone agora?
+    this.erroFiltro = null; // por que o RNNoise não pôde ser usado (mensagem), se ligado e falhou
+    this.microfone = null; // { bruto: MediaStream, filtro: {stream, destruir} | null }
+    this.local = { audio: null, camera: null, tela: null }; // MediaStreams enviados (audio = já filtrado)
     this.envios = new Map(); // `${peerId}|${tipo}` -> { sessao, stream }
     this.recebidos = new Map(); // `${peerId}|${tipo}` -> { peerId, tipo, stream, audio }
     this.flags = new Map(); // peerId -> { camera, tela } visto por último (para detectar desligamentos)
@@ -50,6 +86,15 @@ export class Voz extends EventTarget {
     this.sala = null;
     this.aoMudarSala = () => this.reconciliar();
     this.aoReceberMidia = (ev) => this.receberMidia(ev.detail);
+  }
+
+  /** Preferências vêm das configurações do app. */
+  pref(chave) {
+    return this.app.config.get(chave);
+  }
+
+  get supressaoAvancada() {
+    return !!this.pref('supressaoAvancada');
   }
 
   get camera() {
@@ -66,14 +111,20 @@ export class Voz extends EventTarget {
     const sala = this.app.salaDe(grupo);
     if (!sala) throw new Error('Grupo não encontrado');
 
+    // Criado antes do microfone (ainda dentro do clique do usuário) e a 48 kHz, a taxa do RNNoise.
+    this.ctx = criarContexto();
+
     // Sem microfone, entra mesmo assim para ouvir: os outros enviam o áudio para todos do canal.
     try {
-      this.local.audio = await pedirMicrofone();
+      await this.prepararMicrofone();
       this.semMicrofone = false;
       this.motivoSemMic = null;
     } catch (err) {
-      if (!ERROS_SEM_MIC.includes(err.name)) throw err;
-      this.local.audio = null;
+      if (!ERROS_SEM_MIC.includes(err.name)) {
+        await this.ctx.close().catch(() => {});
+        this.ctx = null;
+        throw err;
+      }
       this.semMicrofone = true;
       this.motivoSemMic = err.name;
     }
@@ -82,8 +133,6 @@ export class Voz extends EventTarget {
     sala.addEventListener('mudou', this.aoMudarSala);
     sala.addEventListener('midia', this.aoReceberMidia);
 
-    this.ctx = new AudioContext();
-    if (this.local.audio) this.medir('eu', this.local.audio);
     this.timer = setInterval(() => this.atualizarFala(), INTERVALO_MEDICAO_MS);
 
     this.aplicarMudo();
@@ -98,6 +147,7 @@ export class Voz extends EventTarget {
     sala.removeEventListener('midia', this.aoReceberMidia);
     for (const chave of [...this.envios.keys()]) this.pararEnvio(chave);
     for (const chave of [...this.recebidos.keys()]) this.pararRecebido(chave);
+    this.liberarMicrofone();
     for (const tipo of TIPOS) this.desligarLocal(tipo);
     clearInterval(this.timer);
     this.medidores.clear();
@@ -117,24 +167,121 @@ export class Voz extends EventTarget {
    */
   async tentarMicrofone() {
     if (!this.atual || this.local.audio) return;
-    let stream;
+    const ctx = this.ctx;
     try {
-      stream = await pedirMicrofone();
+      await this.prepararMicrofone();
     } catch (err) {
       this.motivoSemMic = err.name;
       this.mudou();
       throw err;
     }
-    if (!this.atual) {
+    if (!this.atual || this.ctx !== ctx) {
       // Saiu da chamada enquanto o navegador pedia permissão.
-      for (const t of stream.getTracks()) t.stop();
+      this.liberarMicrofone();
       return;
     }
-    this.local.audio = stream;
     this.semMicrofone = false;
     this.motivoSemMic = null;
-    this.medir('eu', stream);
     this.anunciar(); // atualiza a presença e dispara reconciliar(), que envia o áudio a todos
+  }
+
+  // ---------- microfone e supressão de ruído ----------
+
+  /**
+   * Pede o microfone e, se a supressão avançada estiver ligada, passa-o pelo RNNoise.
+   * Se o RNNoise falhar, volta para a supressão nativa sem interromper nada.
+   * Define this.microfone e this.local.audio (o stream que será enviado).
+   */
+  async prepararMicrofone() {
+    const querFiltro = this.supressaoAvancada && this.suporta();
+    const bruto = await pedirMicrofone({ ruidoNativo: !querFiltro, deviceId: this.pref('microfoneId') });
+    let filtro = null;
+    this.erroFiltro = null;
+    if (querFiltro) {
+      try {
+        filtro = await this.criarFiltro(this.ctx, bruto);
+      } catch (err) {
+        console.warn('[voz] RNNoise indisponível; usando a supressão nativa', err);
+        this.erroFiltro = err.message;
+        // Pedimos o microfone sem a supressão nativa: liga de volta.
+        for (const t of bruto.getAudioTracks()) t.applyConstraints?.({ noiseSuppression: true }).catch(() => {});
+      }
+    } else if (this.supressaoAvancada) {
+      this.erroFiltro = 'Este navegador não suporta AudioWorklet/WebAssembly';
+    }
+    this.liberarMicrofone();
+    this.microfone = { bruto, filtro };
+    this.filtroAtivo = !!filtro;
+    this.local.audio = filtro ? filtro.stream : bruto;
+    // O indicador de fala mede o áudio já filtrado: ruído de fundo não acende o anel verde.
+    this.medir('eu', this.local.audio);
+  }
+
+  liberarMicrofone() {
+    if (!this.microfone) return;
+    this.microfone.filtro?.destruir();
+    for (const t of this.microfone.bruto.getTracks()) t.stop();
+    this.microfone = null;
+    this.local.audio = null;
+    this.filtroAtivo = false;
+    this.medidores.delete('eu');
+  }
+
+  async alternarSupressao() {
+    return this.definirSupressao(!this.supressaoAvancada);
+  }
+
+  /** Liga/desliga a supressão avançada (RNNoise). Na chamada, troca o microfone na hora. */
+  definirSupressao(ligada) {
+    return this.mudarPrefMicrofone({ supressaoAvancada: !!ligada });
+  }
+
+  /** Escolhe o microfone (deviceId; null = padrão). Na chamada, troca na hora. */
+  definirMicrofone(deviceId) {
+    return this.mudarPrefMicrofone({ microfoneId: deviceId || null });
+  }
+
+  /**
+   * Salva uma preferência que afeta o microfone e, se estiver numa chamada com microfone,
+   * refaz o microfone e os envios de áudio. Se falhar, volta a preferência e o microfone anteriores.
+   */
+  async mudarPrefMicrofone(patch) {
+    const antes = Object.fromEntries(Object.keys(patch).map((k) => [k, this.pref(k)]));
+    const mudaram = await this.app.config.definir(patch);
+    if (!mudaram.length || !this.atual || !this.microfone) return this.mudou();
+
+    for (const [chave, e] of [...this.envios]) if (e.tipo === 'audio') this.pararEnvio(chave);
+    try {
+      await this.prepararMicrofone();
+    } catch (err) {
+      await this.app.config.definir(antes);
+      this.mudou();
+      throw err;
+    } finally {
+      // Reenvia o áudio para todos: o novo, ou o antigo se pedir o microfone de novo falhou.
+      this.reconciliar();
+    }
+    this.mudou();
+  }
+
+  /** Escolhe a câmera; se estiver ligada, reabre com a nova. */
+  async definirCamera(deviceId) {
+    await this.app.config.definir({ cameraId: deviceId || null });
+    if (this.local.camera) {
+      this.pararLocal('camera');
+      await this.alternarCamera();
+    }
+  }
+
+  /** Escolhe o alto-falante (setSinkId; não existe em todos os navegadores). */
+  async definirAltoFalante(deviceId) {
+    await this.app.config.definir({ altoFalanteId: deviceId || null });
+    for (const { audio } of this.recebidos.values()) if (audio) this.aplicarSaida(audio);
+  }
+
+  aplicarSaida(audio) {
+    const id = this.pref('altoFalanteId');
+    if (typeof audio.setSinkId === 'function') audio.setSinkId(id ?? '').catch((err) => console.warn('[voz] alto-falante', err));
   }
 
   // ---------- câmera e tela ----------
@@ -142,7 +289,11 @@ export class Voz extends EventTarget {
   async alternarCamera() {
     if (!this.atual) return;
     if (this.local.camera) return this.pararLocal('camera');
-    this.local.camera = await navigator.mediaDevices.getUserMedia({ video: CAMERA, audio: false });
+    const cameraId = this.pref('cameraId');
+    this.local.camera = await navigator.mediaDevices.getUserMedia({
+      video: { ...CAMERA, ...(cameraId ? { deviceId: { ideal: cameraId } } : {}) },
+      audio: false,
+    });
     this.aoTerminar(this.local.camera, () => this.pararLocal('camera'));
     this.anunciar();
     this.mudou();
@@ -221,6 +372,7 @@ export class Voz extends EventTarget {
       audio = new Audio();
       audio.srcObject = stream;
       audio.muted = this.surdo;
+      this.aplicarSaida(audio);
       audio.play().catch((err) => console.warn('[voz] autoplay bloqueado', err));
     }
     this.recebidos.set(chave, { peerId, tipo, stream, audio });

@@ -1,13 +1,16 @@
-// Serviço central: junta identidade, banco local, log de entradas, estado e salas P2P.
+// Serviço central: junta identidade, banco local, log de entradas, estado, salas P2P e configurações.
 // A interface só fala com esta classe.
 
 import { aleatorio, sha256, b64url } from '../core/bytes.js';
-import { gerarChaves, carregarChaves } from '../core/identidade.js';
+import { gerarChaves, carregarChaves, assinar, verificar } from '../core/identidade.js';
 import { Relogio } from '../core/relogio.js';
 import { criarEntrada, validarEntrada } from '../core/entrada.js';
 import { construirEstado, estadoVazio, emojiValido, MAX_ANEXOS, MAX_ARQUIVO } from '../core/estado.js';
+import { exportarBackup, importarBackup } from '../core/backup.js';
 import { abrirBanco, inserirEntradas, entradasDoGrupo, ultimoSeq } from '../db/banco.js';
 import { Sala } from '../net/sala.js';
+import { opcoesRede } from '../net/rede.js';
+import { Config } from './config.js';
 import { Voz } from './voz.js';
 
 async function hashDe(blob) {
@@ -26,13 +29,16 @@ export class App extends EventTarget {
     this.perfil = perfil;
     this.criarSala = criarSala;
     this.db = abrirBanco(perfil);
+    this.config = new Config(this.db);
     this.relogio = new Relogio();
     this.chaves = null;
     this.nome = null;
-    this.grupos = new Map(); // id -> { id, secret, sala, estado, entradas }
+    // id -> { id, secret, sala, estado, entradas, precisaSync, seqRemoto }
+    this.grupos = new Map();
     this.baixando = new Map(); // hash -> Promise<Blob>
     this.voz = new Voz(this);
     this.voz.addEventListener('mudou', () => this.avisar());
+    this.config.addEventListener('mudou', () => this.avisar());
   }
 
   get eu() {
@@ -42,6 +48,7 @@ export class App extends EventTarget {
   // ---------- identidade ----------
 
   async iniciar() {
+    await this.config.carregar();
     let reg = await this.db.identidade.get('eu');
     if (!reg) {
       reg = { id: 'eu', ...(await gerarChaves()), nome: null };
@@ -59,8 +66,53 @@ export class App extends EventTarget {
     if (!nome) return;
     this.nome = nome;
     await this.db.identidade.update('eu', { nome });
-    for (const g of this.grupos.values()) await this.publicar(g.id, 'perfil.definir', { nome });
+    for (const g of this.grupos.values()) {
+      if (!g.precisaSync) await this.publicar(g.id, 'perfil.definir', { nome });
+    }
     this.avisar();
+  }
+
+  /**
+   * Código de backup com a chave privada e os grupos. Sem senha, quem tiver o código vira você.
+   */
+  async exportarIdentidade(senha = '') {
+    const reg = await this.db.identidade.get('eu');
+    const grupos = await this.db.grupos.toArray();
+    return exportarBackup({ pub: reg.pub, priv: reg.priv, nome: reg.nome, grupos }, senha);
+  }
+
+  /**
+   * Substitui a identidade deste perfil pela do backup e adiciona os grupos dele.
+   * Depois disso o app deve ser recarregado. Todos os grupos ficam "aguardando sincronização":
+   * só se publica depois de saber, por algum peer, até que seq esta identidade já chegou
+   * (senão novas entradas repetiriam seqs já usados e seriam descartadas pelos outros).
+   */
+  async restaurarIdentidade(codigo, senha = '') {
+    const { pub, priv, nome, grupos } = await importarBackup(codigo, senha);
+
+    // Confere que a chave privada corresponde à pública.
+    let chaves;
+    try {
+      chaves = await carregarChaves({ pub, priv });
+    } catch {
+      throw new Error('Chave privada inválida no backup');
+    }
+    const teste = crypto.getRandomValues(new Uint8Array(32));
+    const ok = await verificar(pub, b64url(await assinar(chaves.privateKey, teste)), teste).catch(() => false);
+    if (!ok) throw new Error('A chave privada não corresponde à pública no backup');
+
+    await this.voz.sair();
+    for (const g of this.grupos.values()) g.sala?.destruir();
+    this.grupos.clear();
+
+    await this.db.transaction('rw', this.db.identidade, this.db.grupos, async () => {
+      await this.db.identidade.put({ id: 'eu', pub, priv, nome: nome ?? this.nome });
+      for (const g of await this.db.grupos.toArray()) await this.db.grupos.update(g.id, { precisaSync: true });
+      for (const { id, secret } of grupos) {
+        if (!(await this.db.grupos.get(id))) await this.db.grupos.put({ id, secret, entrouEm: Date.now(), precisaSync: true });
+      }
+    });
+    return { grupos: grupos.length };
   }
 
   // ---------- grupos ----------
@@ -113,23 +165,59 @@ export class App extends EventTarget {
     this.avisar();
   }
 
-  async abrirGrupo({ id, secret }) {
+  async abrirGrupo({ id, secret, precisaSync = false }) {
     const entradas = await entradasDoGrupo(this.db, id);
     for (const e of entradas) this.relogio.observar(e.hlc);
-    const g = { id, secret, entradas, estado: estadoVazio(id), sala: null, perfilEnviado: false };
+    const g = { id, secret, entradas, estado: estadoVazio(id), sala: null, perfilEnviado: false, precisaSync, seqRemoto: 0 };
     this.grupos.set(id, g);
     this.recalcular(g);
+    this.conectar(g);
+  }
 
+  /** Cria e inicia a sala P2P do grupo com as opções de rede atuais. */
+  conectar(g) {
+    const { trackers, rtcConfig } = opcoesRede((k) => this.config.get(k));
     g.sala = this.criarSala({
-      grupo: id,
-      secret,
+      grupo: g.id,
+      secret: g.secret,
       eu: this.eu,
+      trackers,
+      rtcConfig,
       obterEntradas: async () => g.entradas,
-      receber: (lista) => this.receber(id, lista),
+      receber: (lista) => this.receber(g.id, lista),
       obterArquivo: (hash) => this.arquivoLocal(hash),
     });
     g.sala.addEventListener('mudou', () => this.avisar());
+    g.sala.addEventListener('resumo', (ev) => this.aoReceberResumo(g, ev.detail.r));
     g.sala.iniciar().catch((err) => console.warn('[app] sala', err));
+  }
+
+  /** Recria todas as salas (após mudar trackers/ICE). Sai da voz, se estiver. */
+  async reconectar() {
+    await this.voz.sair();
+    for (const g of this.grupos.values()) {
+      g.sala?.destruir();
+      this.conectar(g);
+    }
+    this.avisar();
+  }
+
+  /** Salva opções de rede e reconecta. */
+  async definirRede(patch) {
+    await this.config.definir(patch);
+    await this.reconectar();
+  }
+
+  /** Um peer disse até que seq tem de cada autor: guarda o nosso e libera grupos restaurados. */
+  async aoReceberResumo(g, r) {
+    const visto = Number.isInteger(r?.[this.eu]) ? r[this.eu] : 0;
+    g.seqRemoto = Math.max(g.seqRemoto, visto);
+    if (g.precisaSync) {
+      g.precisaSync = false;
+      await this.db.grupos.update(g.id, { precisaSync: false });
+      this.recalcular(g);
+      this.avisar();
+    }
   }
 
   // ---------- log ----------
@@ -138,8 +226,12 @@ export class App extends EventTarget {
   async publicar(grupoId, tipo, dados) {
     const g = this.grupos.get(grupoId);
     if (!g) throw new Error('Grupo desconhecido');
+    if (g.precisaSync) {
+      throw new Error('Aguardando sincronizar com alguém do grupo (identidade restaurada de um backup).');
+    }
     const e = await comTrava(`faladai:${this.perfil}:${grupoId}`, async () => {
-      const seq = (await ultimoSeq(this.db, grupoId, this.eu)) + 1;
+      // seqRemoto cobre entradas nossas que outros peers têm e ainda não chegaram aqui.
+      const seq = Math.max(await ultimoSeq(this.db, grupoId, this.eu), g.seqRemoto) + 1;
       const nova = await criarEntrada(this.chaves, { grupo: grupoId, seq, hlc: this.relogio.agora(), tipo, dados });
       await inserirEntradas(this.db, grupoId, [nova]);
       return nova;
@@ -171,7 +263,7 @@ export class App extends EventTarget {
     // MVP: reconstrói tudo a cada mudança. Otimizar (aplicação incremental + snapshots) quando o log crescer.
     g.estado = construirEstado(g.id, g.entradas);
     // Ao terminar de sincronizar um grupo em que entramos por convite, publica nosso apelido.
-    if (g.estado.pronto && !g.perfilEnviado && this.nome && !g.estado.membros.get(this.eu)?.nome) {
+    if (g.estado.pronto && !g.precisaSync && !g.perfilEnviado && this.nome && !g.estado.membros.get(this.eu)?.nome) {
       g.perfilEnviado = true;
       queueMicrotask(() => this.publicar(g.id, 'perfil.definir', { nome: this.nome }).catch(() => {}));
     }
@@ -193,9 +285,10 @@ export class App extends EventTarget {
       const hash = await hashDe(f);
       const mime = (f.type || 'application/octet-stream').slice(0, 100);
       const nome = (f.name || 'arquivo').slice(0, 255);
-      if (!(await this.db.arquivos.get(hash))) {
-        await this.db.arquivos.put({ hash, blob: new Blob([f], { type: mime }), mime, nome });
-      }
+      const existente = await this.db.arquivos.get(hash);
+      // "enviado" nunca é apagado pela limpeza: pode ser a única cópia que existe.
+      if (!existente) await this.db.arquivos.put({ hash, blob: new Blob([f], { type: mime }), mime, nome, origem: 'enviado' });
+      else if (existente.origem !== 'enviado') await this.db.arquivos.update(hash, { origem: 'enviado' });
       anexos.push({ hash, nome, tamanho: f.size, mime });
     }
     return this.publicar(grupoId, 'msg.criar', { canal, texto: texto.trim(), anexos, respondeA });
@@ -239,7 +332,7 @@ export class App extends EventTarget {
         throw new Error('Arquivo recebido não confere com o original');
       }
       const final = new Blob([blob], { type: anexo.mime });
-      await this.db.arquivos.put({ hash: anexo.hash, blob: final, mime: anexo.mime, nome: anexo.nome });
+      await this.db.arquivos.put({ hash: anexo.hash, blob: final, mime: anexo.mime, nome: anexo.nome, origem: 'baixado' });
       return final;
     })();
     this.baixando.set(anexo.hash, p);
@@ -248,6 +341,39 @@ export class App extends EventTarget {
     } finally {
       this.baixando.delete(anexo.hash);
     }
+  }
+
+  // ---------- armazenamento ----------
+
+  async infoArmazenamento() {
+    const est = (await globalThis.navigator?.storage?.estimate?.().catch(() => null)) ?? {};
+    const persistente = (await globalThis.navigator?.storage?.persisted?.().catch(() => null)) ?? null;
+    const arquivos = { total: 0, bytes: 0, baixados: 0, bytesBaixados: 0 };
+    await this.db.arquivos.each((a) => {
+      arquivos.total++;
+      arquivos.bytes += a.blob?.size ?? 0;
+      if (a.origem === 'baixado') {
+        arquivos.baixados++;
+        arquivos.bytesBaixados += a.blob?.size ?? 0;
+      }
+    });
+    return { uso: est.usage ?? null, cota: est.quota ?? null, persistente, arquivos };
+  }
+
+  /** Pede ao navegador para não apagar os dados do app quando faltar espaço. */
+  async pedirPersistencia() {
+    if (!globalThis.navigator?.storage?.persist) return null;
+    return navigator.storage.persist();
+  }
+
+  /**
+   * Apaga só os anexos baixados de outros (podem ser baixados de novo de quem estiver online).
+   * Os enviados por este aparelho ficam: podem ser a única cópia.
+   */
+  async limparArquivosBaixados() {
+    const n = await this.db.arquivos.filter((a) => a.origem === 'baixado').delete();
+    this.avisar();
+    return n;
   }
 
   // ---------- voz ----------
@@ -276,11 +402,25 @@ export class App extends EventTarget {
       estado: g.estado,
       conectados: g.sala?.conectados ?? 0,
       online: g.sala?.online ?? new Set(),
+      precisaSync: g.precisaSync,
     }));
   }
 
   grupo(id) {
     return this.listaGrupos().find((g) => g.id === id) ?? null;
+  }
+
+  /** Diagnóstico de conexão de todos os grupos (para a tela de configurações). */
+  async diagnostico() {
+    return Promise.all(
+      [...this.grupos.values()].map(async (g) => ({
+        id: g.id,
+        nome: g.estado.nome,
+        trackersOk: g.sala?.trackersOk?.size ?? 0,
+        trackersTotal: g.sala?.trackers?.length ?? 0,
+        peers: (await g.sala?.diagnostico?.()) ?? [],
+      })),
+    );
   }
 
   avisar() {

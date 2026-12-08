@@ -2,9 +2,22 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Voz } from '../src/app/voz.js';
+import { Config } from '../src/app/config.js';
+
+/** Config real com banco falso em memória. */
+function configFalsa(valores = {}) {
+  const c = new Config({ config: { get: async () => undefined, put: async () => {} } });
+  Object.assign(c.valores, valores);
+  return c;
+}
+let config;
+const app = (cfg = config) => ({ salaDe: () => sala, config: cfg });
 
 function streamFalso() {
-  const track = { enabled: true, readyState: 'live', stop: vi.fn(), addEventListener() {} };
+  const track = {
+    enabled: true, readyState: 'live', stop: vi.fn(), addEventListener() {},
+    applyConstraints: vi.fn(() => Promise.resolve()),
+  };
   const s = {
     track,
     getTracks: () => [track],
@@ -39,9 +52,14 @@ class SalaFalsa extends EventTarget {
   participantesVoz() {
     return [{ peerId: 'p1', autor: 'ANA', camera: false, tela: false, semMic: false }];
   }
+  streams = [];
+  sessoes = [];
   enviarMidia(peerId, stream, meta) {
     this.enviados.push({ peerId, tipo: meta.tipo });
-    return { stop() {} };
+    this.streams.push(stream);
+    const sessao = { stop: vi.fn() };
+    this.sessoes.push(sessao);
+    return sessao;
   }
 }
 
@@ -51,13 +69,33 @@ let getUserMedia;
 let sala;
 let voz;
 
+function armazenamentoFalso() {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), mapa: m };
+}
+
 beforeEach(() => {
   getUserMedia = vi.fn();
-  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia }, userAgent: 'desktop' });
   vi.stubGlobal('AudioContext', AudioContextFalso);
+  vi.stubGlobal('localStorage', armazenamentoFalso());
   sala = new SalaFalsa();
-  voz = new Voz({ salaDe: () => sala });
+  config = configFalsa();
+  voz = new Voz(app());
 });
+
+/** Filtro RNNoise falso: devolve um stream "filtrado" novo e registra se foi destruído. */
+function filtroFalso() {
+  const criados = [];
+  const criar = vi.fn(async (ctx, entrada) => {
+    const f = { entrada, stream: streamFalso(), destruir: vi.fn() };
+    criados.push(f);
+    return f;
+  });
+  return { criar, criados };
+}
+
+const opcoesAudio = () => getUserMedia.mock.calls.at(-1)[0].audio;
 
 afterEach(async () => {
   await voz.sair();
@@ -132,5 +170,151 @@ describe('Voz sem microfone', () => {
     await voz.entrar('g', 'sala');
     expect(voz.semMicrofone).toBe(false);
     expect(sala.enviados).toEqual([{ peerId: 'p1', tipo: 'audio' }]);
+  });
+});
+
+describe('Voz: supressão de ruído (RNNoise)', () => {
+  it('ligada e suportada: filtra o microfone e desliga a supressão nativa', async () => {
+    const { criar, criados } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    const bruto = streamFalso();
+    getUserMedia.mockResolvedValue(bruto);
+
+    await voz.entrar('g', 'sala');
+
+    expect(voz.supressaoAvancada).toBe(true); // padrão no desktop
+    expect(opcoesAudio()).toMatchObject({ noiseSuppression: false, echoCancellation: true });
+    expect(criar).toHaveBeenCalledTimes(1);
+    expect(criados[0].entrada).toBe(bruto);
+    expect(voz.filtroAtivo).toBe(true);
+    expect(voz.local.audio).toBe(criados[0].stream); // o que é enviado é o áudio filtrado
+    expect(sala.streams).toEqual([criados[0].stream]);
+  });
+
+  it('desligada: usa a supressão nativa e não carrega o filtro', async () => {
+    config.valores.supressaoAvancada = false;
+    const { criar } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    getUserMedia.mockResolvedValue(streamFalso());
+
+    await voz.entrar('g', 'sala');
+
+    expect(voz.supressaoAvancada).toBe(false);
+    expect(opcoesAudio()).toMatchObject({ noiseSuppression: true });
+    expect(criar).not.toHaveBeenCalled();
+    expect(voz.filtroAtivo).toBe(false);
+  });
+
+  it('desligada por padrão no celular', () => {
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia }, userAgent: 'Mozilla/5.0 (Linux; Android 14) Mobile' });
+    expect(new Voz(app(configFalsa())).supressaoAvancada).toBe(false);
+  });
+
+  it('se o filtro falhar, cai para a supressão nativa sem interromper a chamada', async () => {
+    const criar = vi.fn(async () => {
+      throw new Error('wasm não carregou');
+    });
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    const bruto = streamFalso();
+    getUserMedia.mockResolvedValue(bruto);
+
+    await voz.entrar('g', 'sala');
+
+    expect(voz.atual).not.toBeNull();
+    expect(voz.filtroAtivo).toBe(false);
+    expect(voz.erroFiltro).toBe('wasm não carregou');
+    expect(voz.local.audio).toBe(bruto);
+    expect(bruto.track.applyConstraints).toHaveBeenCalledWith({ noiseSuppression: true });
+    expect(sala.enviados).toEqual([{ peerId: 'p1', tipo: 'audio' }]);
+  });
+
+  it('navegador sem AudioWorklet: usa a nativa e explica o motivo', async () => {
+    const { criar } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => false });
+    getUserMedia.mockResolvedValue(streamFalso());
+
+    await voz.entrar('g', 'sala');
+
+    expect(opcoesAudio()).toMatchObject({ noiseSuppression: true });
+    expect(criar).not.toHaveBeenCalled();
+    expect(voz.erroFiltro).toMatch(/AudioWorklet/);
+  });
+
+  it('trocar durante a chamada refaz o microfone e reenvia o áudio, e salva a preferência', async () => {
+    const { criar, criados } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    const bruto1 = streamFalso();
+    const bruto2 = streamFalso();
+    getUserMedia.mockResolvedValueOnce(bruto1).mockResolvedValueOnce(bruto2);
+    await voz.entrar('g', 'sala');
+
+    await voz.alternarSupressao(); // desliga
+
+    expect(voz.supressaoAvancada).toBe(false);
+    expect(config.get('supressaoAvancada')).toBe(false);
+    expect(opcoesAudio()).toMatchObject({ noiseSuppression: true });
+    expect(criados[0].destruir).toHaveBeenCalled(); // filtro antigo desmontado
+    expect(bruto1.track.stop).toHaveBeenCalled(); // microfone antigo liberado
+    expect(sala.sessoes[0].stop).toHaveBeenCalled(); // envio antigo encerrado
+    expect(voz.local.audio).toBe(bruto2);
+    expect(sala.streams.at(-1)).toBe(bruto2); // áudio novo enviado
+    expect(sala.enviados).toEqual([{ peerId: 'p1', tipo: 'audio' }, { peerId: 'p1', tipo: 'audio' }]);
+  });
+
+  it('se trocar falhar, mantém o microfone que funcionava e a preferência anterior', async () => {
+    const { criar, criados } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    getUserMedia.mockResolvedValueOnce(streamFalso()).mockRejectedValueOnce(erro('NotReadableError'));
+    await voz.entrar('g', 'sala');
+
+    await expect(voz.alternarSupressao()).rejects.toMatchObject({ name: 'NotReadableError' });
+
+    expect(voz.supressaoAvancada).toBe(true);
+    expect(voz.local.audio).toBe(criados[0].stream);
+    expect(sala.streams.at(-1)).toBe(criados[0].stream); // áudio antigo reenviado
+  });
+
+  it('fora de chamada, trocar só salva a preferência', async () => {
+    await voz.alternarSupressao();
+    expect(config.get('supressaoAvancada')).toBe(false);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it('sair desmonta o filtro e libera o microfone', async () => {
+    const { criar, criados } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    const bruto = streamFalso();
+    getUserMedia.mockResolvedValue(bruto);
+    await voz.entrar('g', 'sala');
+
+    await voz.sair();
+
+    expect(criados[0].destruir).toHaveBeenCalled();
+    expect(bruto.track.stop).toHaveBeenCalled();
+    expect(voz.microfone).toBeNull();
+  });
+});
+
+describe('Voz: dispositivos', () => {
+  it('usa o microfone escolhido e troca durante a chamada, reenviando o áudio', async () => {
+    config.valores.supressaoAvancada = false;
+    config.valores.microfoneId = 'mic-A';
+    getUserMedia.mockResolvedValueOnce(streamFalso()).mockResolvedValueOnce(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(opcoesAudio().deviceId).toEqual({ ideal: 'mic-A' });
+
+    await voz.definirMicrofone('mic-B');
+
+    expect(config.get('microfoneId')).toBe('mic-B');
+    expect(opcoesAudio().deviceId).toEqual({ ideal: 'mic-B' });
+    expect(sala.sessoes[0].stop).toHaveBeenCalled();
+    expect(sala.enviados).toHaveLength(2);
+  });
+
+  it('"padrão do sistema" não restringe o dispositivo', async () => {
+    config.valores.supressaoAvancada = false;
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(opcoesAudio().deviceId).toBeUndefined();
   });
 });
