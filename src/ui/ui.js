@@ -208,7 +208,9 @@ export function montarUI(raiz, app) {
             h('span', { class: 'nome-part', text: nome(estado, p.autor) }),
             p.tela && h('span', { title: 'Compartilhando a tela', text: '🖥' }),
             p.camera && h('span', { title: 'Câmera ligada', text: '📷' }),
-            p.chave === 'eu' && (app.voz.surdo ? h('span', { title: 'Ensurdecido', text: '🔕' }) : app.voz.mudo && h('span', { title: 'Mudo', text: '🔇' })),
+            p.semMic
+              ? h('span', { title: 'Sem microfone (só ouvindo)', text: '👂' })
+              : p.chave === 'eu' && (app.voz.surdo ? h('span', { title: 'Ensurdecido', text: '🔕' }) : app.voz.mudo && h('span', { title: 'Mudo', text: '🔇' })),
           ),
         ),
       ];
@@ -237,7 +239,9 @@ export function montarUI(raiz, app) {
         { class: 'rodape' },
         h('div', { class: 'avatar', style: `background:${corDe(app.eu)}`, text: iniciais(app.nome) }),
         h('div', {}, h('div', { class: 'meu-nome', text: app.nome }), h('div', { class: 'status', text: `${g.conectados} peer(s) conectado(s)` })),
-        h('button', { class: 'mini', title: app.voz.mudo ? 'Ativar microfone' : 'Silenciar microfone', text: app.voz.mudo ? '🔇' : '🎤', onclick: () => app.voz.alternarMudo() }),
+        app.voz.semMicrofone
+          ? h('button', { class: 'mini', disabled: true, title: 'Sem microfone — use "Tentar de novo" no painel de voz', text: '🚫' })
+          : h('button', { class: 'mini', title: app.voz.mudo ? 'Ativar microfone' : 'Silenciar microfone', text: app.voz.mudo ? '🔇' : '🎤', onclick: () => app.voz.alternarMudo() }),
         h('button', { class: 'mini', title: app.voz.surdo ? 'Voltar a ouvir' : 'Ensurdecer', text: app.voz.surdo ? '🔕' : '🎧', onclick: () => app.voz.alternarSurdo() }),
         h('button', { class: 'mini', title: 'Mudar apelido', text: '✎', onclick: mudarNome }),
       ),
@@ -259,6 +263,13 @@ export function montarUI(raiz, app) {
         h('div', {}, h('div', { class: 'voz-ok', text: 'Voz conectada' }), h('div', { class: 'status', text: `${canal?.nome ?? '?'} / ${g?.estado.nome ?? '?'}` })),
         h('button', { class: 'mini sair-voz', title: 'Desconectar', text: '✆', onclick: () => app.voz.sair() }),
       ),
+      app.voz.semMicrofone &&
+        h(
+          'div',
+          { class: 'aviso-mic' },
+          h('span', { title: explicarErroMic(app.voz.motivoSemMic), text: '👂 Só ouvindo — sem microfone' }),
+          h('button', { class: 'btn', text: 'Tentar de novo', onclick: tentarMicrofone }),
+        ),
       h(
         'div',
         { class: 'botoes-voz' },
@@ -359,11 +370,36 @@ export function montarUI(raiz, app) {
     marcarFalantes();
   }
 
+  function explicarErroMic(nome) {
+    switch (nome) {
+      case 'NotFoundError':
+      case 'OverconstrainedError':
+        return 'Nenhum microfone encontrado. Conecte um e clique em "Tentar de novo".';
+      case 'NotAllowedError':
+        return 'Permissão de microfone negada. Libere o microfone nas permissões do site (ícone ao lado do endereço) e tente de novo.';
+      case 'NotReadableError':
+        return 'O microfone está em uso por outro programa. Feche-o e tente de novo.';
+      case 'SecurityError':
+        return 'O navegador não permite usar o microfone aqui (o site precisa estar em HTTPS).';
+      default:
+        return 'Não foi possível usar o microfone.';
+    }
+  }
+
+  async function tentarMicrofone() {
+    try {
+      await app.voz.tentarMicrofone();
+    } catch (err) {
+      alert(explicarErroMic(err.name));
+    }
+  }
+
   async function entrarVoz(grupoId, canalId) {
     try {
       await app.voz.entrar(grupoId, canalId);
     } catch (err) {
-      alert(err.name === 'NotAllowedError' ? 'Permissão de microfone negada.' : `Não foi possível entrar na voz: ${err.message}`);
+      // Falta de microfone não chega aqui (entra só ouvindo); só erros inesperados.
+      alert(`Não foi possível entrar na voz: ${err.message}`);
     }
   }
 

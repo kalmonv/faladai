@@ -261,3 +261,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 }
 .avatar.grande { width: 72px; height: 72px; font-size: 24px; }
 .tile .avatar.falando { box-shadow: none; }
+
+/* voz: modo só ouvir */
+.aviso-mic {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 8px; padding: 6px 8px; border-radius: 4px; background: #f0b2321a;
+  color: #f0b232; font-size: 12px;
+}
+.aviso-mic .btn { flex: none; font-size: 12px; padding: 3px 8px; }
+.mini:disabled { opacity: .5; cursor: default; }

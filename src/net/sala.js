@@ -1,8 +1,9 @@
 // Uma "sala" P2P por grupo: conecta via peerlink e roda os protocolos do app.
 //
 // Mensagens trocadas (JSON via peerlink.send):
-//   { t: 'ola', autor, voz, camera, tela } — quem sou e meu estado de voz (presença; não autenticada por chave)
-//   { t: 'voz', canal, camera, tela }      — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei câmera ou tela
+//   { t: 'ola', autor, voz, camera, tela, semMic } — quem sou e meu estado de voz (presença; não autenticada por chave)
+//   { t: 'voz', canal, camera, tela, semMic }      — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei
+//                                                    câmera ou tela; semMic = estou só ouvindo
 //   { t: 'resumo', r }            — o que tenho do log (ver core/sync.js)
 //   { t: 'entradas', e: [...] }   — entradas do log
 //   { t: 'pedir-arquivo', hash }  — pede um anexo; resposta { ok } e, se ok, o arquivo chega via sendFile
@@ -19,7 +20,7 @@ const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
 
 function estadoVoz(canal, d) {
   const voz = typeof canal === 'string' ? canal : null;
-  return { voz, camera: !!voz && d.camera === true, tela: !!voz && d.tela === true };
+  return { voz, camera: !!voz && d.camera === true, tela: !!voz && d.tela === true, semMic: !!voz && d.semMic === true };
 }
 
 export class Sala extends EventTarget {
@@ -35,8 +36,8 @@ export class Sala extends EventTarget {
   constructor(o) {
     super();
     Object.assign(this, o);
-    this.presenca = new Map(); // peerId -> { autor, voz, camera, tela }
-    this.minhaVoz = { canal: null, camera: false, tela: false };
+    this.presenca = new Map(); // peerId -> { autor, voz, camera, tela, semMic }
+    this.minhaVoz = { canal: null, camera: false, tela: false, semMic: false };
     this.downloads = new Map(); // hash -> { resolve, reject, aoProgresso }
     this.pl = null;
     this.timer = null;
@@ -47,8 +48,8 @@ export class Sala extends EventTarget {
     this.pl = pl;
 
     pl.on('peerconnect', (peer) => {
-      const { canal, camera, tela } = this.minhaVoz;
-      this.enviar(peer, { t: 'ola', autor: this.eu, voz: canal, camera, tela });
+      const { canal, camera, tela, semMic } = this.minhaVoz;
+      this.enviar(peer, { t: 'ola', autor: this.eu, voz: canal, camera, tela, semMic });
       this.enviarResumo(peer);
       this.mudou();
     });
@@ -166,18 +167,18 @@ export class Sala extends EventTarget {
 
   // ---------- voz ----------
 
-  anunciarVoz(canal, { camera = false, tela = false } = {}) {
-    this.minhaVoz = { canal, camera: !!canal && camera, tela: !!canal && tela };
+  anunciarVoz(canal, { camera = false, tela = false, semMic = false } = {}) {
+    this.minhaVoz = { canal, camera: !!canal && camera, tela: !!canal && tela, semMic: !!canal && semMic };
     const msg = { t: 'voz', ...this.minhaVoz };
     if (this.pl) for (const peer of this.pl.peers.values()) this.enviar(peer, msg);
     this.mudou();
   }
 
-  /** [{ peerId, autor, camera, tela }] dos peers que estão no canal de voz. */
+  /** [{ peerId, autor, camera, tela, semMic }] dos peers que estão no canal de voz. */
   participantesVoz(canal) {
     return [...this.presenca]
       .filter(([, p]) => p.voz === canal)
-      .map(([peerId, p]) => ({ peerId, autor: p.autor, camera: p.camera, tela: p.tela }));
+      .map(([peerId, p]) => ({ peerId, autor: p.autor, camera: p.camera, tela: p.tela, semMic: p.semMic }));
   }
 
   enviarMidia(peerId, stream, meta) {

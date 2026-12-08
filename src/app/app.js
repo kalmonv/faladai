@@ -256,14 +256,14 @@ export class App extends EventTarget {
     return this.grupos.get(grupoId)?.sala ?? null;
   }
 
-  /** [{ chave, autor, camera, tela }] de quem está no canal de voz (chave 'eu' = este aparelho). */
+  /** [{ chave, autor, camera, tela, semMic }] de quem está no canal de voz (chave 'eu' = este aparelho). */
   participantesVoz(grupoId, canal) {
     const sala = this.salaDe(grupoId);
     const lista = sala
-      ? sala.participantesVoz(canal).map((p) => ({ chave: p.peerId, autor: p.autor, camera: p.camera, tela: p.tela }))
+      ? sala.participantesVoz(canal).map((p) => ({ chave: p.peerId, autor: p.autor, camera: p.camera, tela: p.tela, semMic: p.semMic }))
       : [];
     if (this.voz.atual?.grupo === grupoId && this.voz.atual?.canal === canal) {
-      lista.unshift({ chave: 'eu', autor: this.eu, camera: this.voz.camera, tela: this.voz.tela });
+      lista.unshift({ chave: 'eu', autor: this.eu, camera: this.voz.camera, tela: this.voz.tela, semMic: this.voz.semMicrofone });
     }
     return lista;
   }

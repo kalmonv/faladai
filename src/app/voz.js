@@ -15,7 +15,20 @@ const INTERVALO_MEDICAO_MS = 120;
 const CAMERA = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
 const TELA = { frameRate: { ideal: 15, max: 30 } };
 
+const MICROFONE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+/** Erros de microfone que permitem entrar só ouvindo (os demais impedem a entrada). */
+const ERROS_SEM_MIC = ['NotFoundError', 'NotAllowedError', 'NotReadableError', 'OverconstrainedError', 'SecurityError'];
+
 const chaveDe = (peerId, tipo) => `${peerId}|${tipo}`;
+
+async function pedirMicrofone() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    // Contexto inseguro (http fora de localhost) ou navegador sem suporte.
+    throw Object.assign(new Error('Este navegador não oferece acesso ao microfone aqui'), { name: 'SecurityError' });
+  }
+  return navigator.mediaDevices.getUserMedia({ audio: MICROFONE, video: false });
+}
 
 export class Voz extends EventTarget {
   constructor(app) {
@@ -24,6 +37,8 @@ export class Voz extends EventTarget {
     this.atual = null; // { grupo, canal }
     this.mudo = false;
     this.surdo = false;
+    this.semMicrofone = false; // entrou só para ouvir (sem microfone, sem permissão ou microfone ocupado)
+    this.motivoSemMic = null; // nome do erro (NotFoundError, NotAllowedError...)
     this.local = { audio: null, camera: null, tela: null }; // MediaStreams deste aparelho
     this.envios = new Map(); // `${peerId}|${tipo}` -> { sessao, stream }
     this.recebidos = new Map(); // `${peerId}|${tipo}` -> { peerId, tipo, stream, audio }
@@ -51,17 +66,24 @@ export class Voz extends EventTarget {
     const sala = this.app.salaDe(grupo);
     if (!sala) throw new Error('Grupo não encontrado');
 
-    this.local.audio = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: false,
-    });
+    // Sem microfone, entra mesmo assim para ouvir: os outros enviam o áudio para todos do canal.
+    try {
+      this.local.audio = await pedirMicrofone();
+      this.semMicrofone = false;
+      this.motivoSemMic = null;
+    } catch (err) {
+      if (!ERROS_SEM_MIC.includes(err.name)) throw err;
+      this.local.audio = null;
+      this.semMicrofone = true;
+      this.motivoSemMic = err.name;
+    }
     this.atual = { grupo, canal };
     this.sala = sala;
     sala.addEventListener('mudou', this.aoMudarSala);
     sala.addEventListener('midia', this.aoReceberMidia);
 
     this.ctx = new AudioContext();
-    this.medir('eu', this.local.audio);
+    if (this.local.audio) this.medir('eu', this.local.audio);
     this.timer = setInterval(() => this.atualizarFala(), INTERVALO_MEDICAO_MS);
 
     this.aplicarMudo();
@@ -83,8 +105,36 @@ export class Voz extends EventTarget {
     this.flags.clear();
     await this.ctx?.close().catch(() => {});
     this.ctx = this.sala = this.atual = null;
+    this.semMicrofone = false;
+    this.motivoSemMic = null;
     sala.anunciarVoz(null);
     this.mudou();
+  }
+
+  /**
+   * Quem entrou só ouvindo tenta ativar o microfone sem sair da chamada.
+   * Em caso de falha, lança o erro (para a interface explicar) e continua só ouvindo.
+   */
+  async tentarMicrofone() {
+    if (!this.atual || this.local.audio) return;
+    let stream;
+    try {
+      stream = await pedirMicrofone();
+    } catch (err) {
+      this.motivoSemMic = err.name;
+      this.mudou();
+      throw err;
+    }
+    if (!this.atual) {
+      // Saiu da chamada enquanto o navegador pedia permissão.
+      for (const t of stream.getTracks()) t.stop();
+      return;
+    }
+    this.local.audio = stream;
+    this.semMicrofone = false;
+    this.motivoSemMic = null;
+    this.medir('eu', stream);
+    this.anunciar(); // atualiza a presença e dispara reconciliar(), que envia o áudio a todos
   }
 
   // ---------- câmera e tela ----------
@@ -123,7 +173,7 @@ export class Voz extends EventTarget {
   }
 
   anunciar() {
-    this.sala.anunciarVoz(this.atual.canal, { camera: this.camera, tela: this.tela });
+    this.sala.anunciarVoz(this.atual.canal, { camera: this.camera, tela: this.tela, semMic: this.semMicrofone });
   }
 
   // ---------- sincronização com os participantes ----------
@@ -228,6 +278,7 @@ export class Voz extends EventTarget {
   // ---------- mudo / surdo ----------
 
   alternarMudo() {
+    if (this.semMicrofone) return;
     this.mudo = !this.mudo;
     this.aplicarMudo();
     this.mudou();
