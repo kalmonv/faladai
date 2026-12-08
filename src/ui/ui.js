@@ -3,7 +3,7 @@
 // a lista de mensagens só quando o estado do grupo ou o canal muda (para não reiniciar
 // vídeos/áudios em reprodução). O indicador de fala só troca classes CSS.
 
-import { h, pedirTexto, hora, corDe, tamanhoLegivel, abrirSeletorEmoji } from './dom.js';
+import { h, trocarFilhos, pedirTexto, hora, corDe, tamanhoLegivel, abrirSeletorEmoji } from './dom.js';
 import { canaisVisiveis, nomeDe } from '../core/estado.js';
 import { curta } from '../core/identidade.js';
 import { abrirConfiguracoes } from './configuracoes.js';
@@ -215,7 +215,8 @@ export function montarUI(raiz, app) {
       ];
     };
 
-    colCanais.replaceChildren(
+    trocarFilhos(
+      colCanais,
       h('div', { class: 'titulo-grupo', text: estado.nome ?? 'Sincronizando…' }),
       h('button', { class: 'convite', text: 'Copiar convite', onclick: () => copiarConvite(g.id) }),
       h(
@@ -654,7 +655,8 @@ export function montarUI(raiz, app) {
       );
     const on = membros.filter((m) => estaOnline(m.pub));
     const off = membros.filter((m) => !estaOnline(m.pub));
-    colMembros.replaceChildren(
+    trocarFilhos(
+      colMembros,
       h('div', { class: 'secao', text: `ONLINE — ${on.length}` }),
       ...on.map(item),
       off.length > 0 && h('div', { class: 'secao', text: `OFFLINE — ${off.length}` }),

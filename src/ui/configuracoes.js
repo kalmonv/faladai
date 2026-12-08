@@ -1,7 +1,7 @@
 // Tela de configurações (estilo Discord): navegação à esquerda, seção à direita.
 // Seções: Perfil e identidade · Voz e vídeo · Conexão · Armazenamento.
 
-import { h, tamanhoLegivel } from './dom.js';
+import { h, trocarFilhos, tamanhoLegivel } from './dom.js';
 import { TRACKERS_PADRAO, trackerValido, normalizarIce, opcoesRede, testarTracker, testarIce, ehTurn } from '../net/rede.js';
 import { ICE_SERVERS } from '../net/ice.js';
 import { inspecionarBackup } from '../core/backup.js';
@@ -302,7 +302,8 @@ async function desenharDispositivos(app, raiz) {
   };
 
   const temSaida = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
-  raiz.replaceChildren(
+  trocarFilhos(
+    raiz,
     seletor('audioinput', 'microfoneId', 'Microfone', (id) => app.voz.definirMicrofone(id)),
     seletor('audiooutput', 'altoFalanteId', 'Alto-falante', (id) => app.voz.definirAltoFalante(id), !temSaida),
     !temSaida && ajuda('Este navegador não permite escolher o alto-falante; usa o padrão do sistema.'),
@@ -576,7 +577,8 @@ function secaoArmazenamento(app, raiz) {
   async function atualizar() {
     const info = await app.infoArmazenamento();
     const pct = info.uso != null && info.cota ? Math.min(100, (info.uso / info.cota) * 100) : null;
-    uso.replaceChildren(
+    trocarFilhos(
+      uso,
       info.uso != null
         ? h('p', { text: `${tamanhoLegivel(info.uso)} usados de ${tamanhoLegivel(info.cota ?? 0)} disponíveis para o app.` })
         : ajuda('Este navegador não informa o espaço usado.'),

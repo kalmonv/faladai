@@ -17,6 +17,14 @@ export function h(tag, props = {}, ...filhos) {
   return el;
 }
 
+/**
+ * Como el.replaceChildren, mas ignora null/false/undefined (o nativo escreveria "null"/"false" na tela),
+ * permitindo `cond && h(...)` como em h().
+ */
+export function trocarFilhos(el, ...filhos) {
+  el.replaceChildren(...filhos.flat().filter((f) => f != null && f !== false));
+}
+
 /** Caixa de diálogo simples que pede um texto. Resolve com o texto ou null se cancelar. */
 export function pedirTexto(titulo, { valor = '', dica = '', botao = 'OK', obrigatorio = false } = {}) {
   return new Promise((resolve) => {
