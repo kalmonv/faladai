@@ -1,27 +1,48 @@
 <script setup>
-// Círculo com as iniciais, na cor da chave. Com `falante`, ganha um anel verde enquanto a pessoa fala.
+// Avatar: a foto de perfil (se houver) ou as iniciais na cor da chave.
+// `falante`: anel verde enquanto a pessoa fala. `status`: bolinha de presença no canto.
 import { computed } from 'vue';
 import { usarApp } from '../contexto.js';
 import { corDe, iniciais } from '../util.js';
+import { urlDaFoto } from '../fotos.js';
 
 const props = defineProps({
   pub: { type: String, default: '?' },
   nome: { type: String, default: null },
+  grupo: { type: String, default: null }, // de onde vem a foto (estado do grupo) e de quem baixar
   tamanho: { type: String, default: 'size-10 text-sm' },
   falante: { type: String, default: null }, // chave de voz ('eu' ou peerId)
+  status: { type: String, default: null }, // 'online' | 'ausente' | 'ocupado' | null (sem bolinha)
   semAnel: Boolean,
 });
 
 const { app, tick, falando } = usarApp();
 const fala = computed(() => !!props.falante && (tick.value, !!app.voz.atual) && falando.value.has(props.falante));
+const foto = computed(() => {
+  tick.value;
+  const f = props.pub === app.eu ? app.foto : app.grupos.get(props.grupo)?.estado.membros.get(props.pub)?.foto;
+  return urlDaFoto(app, props.grupo, f ?? null);
+});
+
+const COR_STATUS = { online: 'bg-sucesso', ausente: 'bg-alerta', ocupado: 'bg-perigo' };
+const TITULO_STATUS = { online: 'Disponível', ausente: 'Ausente', ocupado: 'Não perturbe' };
 </script>
 
 <template>
-  <div
-    class="grid flex-none place-items-center rounded-full font-semibold text-white transition-shadow"
-    :class="[tamanho, fala && !semAnel && 'shadow-[0_0_0_2px_var(--color-fundo-1),0_0_0_4px_var(--color-sucesso)]']"
-    :style="{ background: corDe(pub) }"
-  >
-    {{ iniciais(nome) }}
+  <div class="relative flex-none" :class="tamanho">
+    <div
+      class="grid size-full place-items-center overflow-hidden rounded-full font-semibold text-white transition-shadow"
+      :class="fala && !semAnel && 'shadow-[0_0_0_2px_var(--color-fundo-1),0_0_0_4px_var(--color-sucesso)]'"
+      :style="foto ? null : { background: corDe(pub) }"
+    >
+      <img v-if="foto" :src="foto" alt="" class="size-full object-cover" draggable="false" />
+      <template v-else>{{ iniciais(nome) }}</template>
+    </div>
+    <span
+      v-if="status && COR_STATUS[status]"
+      class="absolute -right-0.5 -bottom-0.5 size-[38%] max-h-3.5 max-w-3.5 min-h-2 min-w-2 rounded-full border-2 border-fundo-1"
+      :class="COR_STATUS[status]"
+      :title="TITULO_STATUS[status]"
+    />
   </div>
 </template>

@@ -8,6 +8,16 @@
 // Todo áudio recebido (microfone e áudio da tela) toca em elementos <audio> criados aqui;
 // a interface só mostra vídeo (sempre mudo).
 //
+// Transmissão do microfone (as cópias enviadas aos outros; o microfone local continua medindo):
+//   - mudo, ensurdecido ou silenciado por um admin: nunca;
+//   - "apertar para falar": só com a tecla/botão apertado (e um instante depois de soltar);
+//   - detecção de voz com sensibilidade manual: só quando o volume passa do limiar escolhido;
+//   - detecção automática (padrão): sempre (o filtro de ruído cuida do barulho de fundo).
+//
+// Volume por pessoa (0 a 200%) e "silenciar para mim" valem para o microfone de cada um (não para o som
+// da tela) e ficam nas configurações, pela chave pública. Até 100% usa o volume do <audio>; acima disso
+// o áudio passa por um GainNode (só nesse caso, para não mexer no caminho normal do áudio).
+//
 // Supressão de ruído: com a opção "avançada" ligada, o microfone passa pelo RNNoise
 // (supressor.js) antes de ser enviado; desligada, ou se o RNNoise não puder rodar,
 // usa a supressão nativa do navegador.
@@ -15,10 +25,25 @@
 import { criarFiltroRnnoise, suportaRnnoise, TAXA_RNNOISE } from './supressor.js';
 
 const TIPOS = ['audio', 'camera', 'tela'];
-const LIMIAR_FALA = 0.015; // RMS acima disso = falando
-const INTERVALO_MEDICAO_MS = 120;
+const LIMIAR_FALA = 0.015; // RMS acima disso = falando (≈ -36 dB)
+const INTERVALO_MEDICAO_MS = 60; // também é o atraso máximo para abrir a transmissão com sensibilidade manual
 // Continua "falando" por este tempo depois do último som: sem isso o anel verde pisca entre as sílabas.
 const SEGURAR_FALA_MS = 400;
+// "Apertar para falar": continua transmitindo um instante depois de soltar, para não cortar a última sílaba.
+export const SOLTAR_PTT_MS = 200;
+export const VOLUME_MAX = 2;
+export const LIMIAR_MIN_DB = -80;
+export const LIMIAR_MAX_DB = 0;
+
+/** RMS (0..1) em decibéis. */
+export const emDb = (rms) => (rms > 0 ? Math.max(LIMIAR_MIN_DB, 20 * Math.log10(rms)) : LIMIAR_MIN_DB);
+
+function rmsDe(analisador, buf) {
+  analisador.getFloatTimeDomainData(buf);
+  let soma = 0;
+  for (const v of buf) soma += v * v;
+  return Math.sqrt(soma / buf.length);
+}
 
 const CAMERA = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
 const TELA = { frameRate: { ideal: 15, max: 30 } };
@@ -27,6 +52,7 @@ const TELA = { frameRate: { ideal: 15, max: 30 } };
 const ERROS_SEM_MIC = ['NotFoundError', 'NotAllowedError', 'NotReadableError', 'OverconstrainedError', 'SecurityError'];
 
 const chaveDe = (peerId, tipo) => `${peerId}|${tipo}`;
+const tocar = (audio) => audio.play()?.catch?.((err) => console.warn('[voz] autoplay bloqueado', err));
 
 /** Com RNNoise, a supressão nativa fica desligada para não filtrar duas vezes. O eco continua com o navegador. */
 async function pedirMicrofone({ ruidoNativo, deviceId }) {
@@ -86,6 +112,9 @@ export class Voz extends EventTarget {
     this.falando = new Set();
     this.ultimaFala = new Map(); // chave -> quando passou do limiar de volume pela última vez (ms)
     this.timer = null;
+    this.ptt = false; // tecla/botão de "apertar para falar" apertado (ou acabou de soltar)
+    this.timerPtt = null;
+    this.vozAberta = false; // sensibilidade manual: o microfone passou do limiar há pouco
     this.sala = null;
     this.aoMudarSala = () => this.reconciliar();
     this.aoReceberMidia = (ev) => this.receberMidia(ev.detail);
@@ -106,6 +135,33 @@ export class Voz extends EventTarget {
 
   get tela() {
     return !!this.local.tela;
+  }
+
+  get modoPtt() {
+    return this.pref('modoMic') === 'ptt';
+  }
+
+  /** Limiar manual de detecção de voz (RMS), ou null no automático. */
+  get limiarManual() {
+    const db = this.pref('limiarMic');
+    return Number.isFinite(db) ? 10 ** (Math.min(LIMIAR_MAX_DB, Math.max(LIMIAR_MIN_DB, db)) / 20) : null;
+  }
+
+  /** Um admin me silenciou na voz deste grupo? */
+  get silenciado() {
+    return this.silenciadoNoGrupo(this.app.eu);
+  }
+
+  silenciadoNoGrupo(autor) {
+    return !!this.atual && !!autor && !!this.app.silenciadoNaVoz?.(this.atual.grupo, autor);
+  }
+
+  /** O microfone está saindo para os outros agora? */
+  get transmitindo() {
+    if (!this.local.audio || this.mudo || this.surdo || this.silenciado) return false;
+    if (this.modoPtt) return this.ptt;
+    if (this.limiarManual != null) return this.vozAberta;
+    return true;
   }
 
   async entrar(grupo, canal) {
@@ -153,6 +209,8 @@ export class Voz extends EventTarget {
     this.liberarMicrofone();
     for (const tipo of TIPOS) this.desligarLocal(tipo);
     clearInterval(this.timer);
+    clearTimeout(this.timerPtt);
+    this.ptt = this.vozAberta = false;
     this.medidores.clear();
     this.falando.clear();
     this.ultimaFala.clear();
@@ -381,11 +439,12 @@ export class Voz extends EventTarget {
     if (stream.getAudioTracks().length) {
       audio = new Audio();
       audio.srcObject = stream;
-      audio.muted = this.surdo;
       this.aplicarSaida(audio);
-      audio.play().catch((err) => console.warn('[voz] autoplay bloqueado', err));
+      tocar(audio);
     }
-    this.recebidos.set(chave, { peerId, tipo, stream, audio });
+    const r = { peerId, autor: this.sala.autorDe?.(peerId) ?? null, tipo, stream, audio, reforco: null };
+    this.recebidos.set(chave, r);
+    this.ajustarAudio(r);
     if (tipo === 'audio') this.medir(peerId, stream);
     this.aoTerminar(stream, () => {
       if (this.recebidos.get(chave)?.stream === stream) {
@@ -404,6 +463,7 @@ export class Voz extends EventTarget {
   pararRecebido(chave) {
     const r = this.recebidos.get(chave);
     if (!r) return;
+    this.desfazerReforco(r, false);
     if (r.audio) {
       r.audio.pause();
       r.audio.srcObject = null;
@@ -441,6 +501,8 @@ export class Voz extends EventTarget {
 
   alternarMudo() {
     if (this.semMicrofone) return;
+    // Silenciado por um admin: não dá para se desmutar (mutar continua valendo, para quando liberarem).
+    if (this.silenciado && this.mudo) return;
     this.mudo = !this.mudo;
     this.aplicarMudo();
     if (this.atual) this.anunciar(); // os outros veem o ícone de mudo
@@ -450,16 +512,152 @@ export class Voz extends EventTarget {
   /** Ensurdecer também silencia o microfone (como no Discord). */
   alternarSurdo() {
     this.surdo = !this.surdo;
-    for (const { audio } of this.recebidos.values()) if (audio) audio.muted = this.surdo;
+    this.aplicarAudio();
     this.aplicarMudo();
     if (this.atual) this.anunciar(); // os outros veem o ícone de ensurdecido
     this.mudou();
   }
 
+  /**
+   * Liga/desliga o microfone local (mudo) e as cópias enviadas (transmitindo). O local fica ligado
+   * mesmo fora do "apertar para falar" e abaixo do limiar: é ele que mede o volume.
+   */
   aplicarMudo() {
-    const ativo = !(this.mudo || this.surdo);
-    const microfones = [this.local.audio, ...[...this.envios.values()].filter((e) => e.tipo === 'audio').map((e) => e.stream)];
-    for (const s of microfones) for (const t of s?.getAudioTracks() ?? []) t.enabled = ativo;
+    const ligado = !(this.mudo || this.surdo || this.silenciado);
+    for (const t of this.local.audio?.getAudioTracks() ?? []) t.enabled = ligado;
+    const envia = this.transmitindo;
+    for (const e of this.envios.values()) {
+      if (e.tipo === 'audio') for (const t of e.stream.getAudioTracks()) t.enabled = envia;
+    }
+  }
+
+  /** Mudou algo que o app sabe e a voz não (ex.: um admin me silenciou): reaplica. */
+  atualizar() {
+    if (!this.atual) return;
+    this.aplicarMudo();
+    this.aplicarAudio();
+    this.mudou();
+  }
+
+  // ---------- apertar para falar ----------
+
+  /** Tecla/botão de "apertar para falar" apertado (true) ou solto (false). */
+  apertarPtt(apertado) {
+    clearTimeout(this.timerPtt);
+    this.timerPtt = null;
+    const definir = (v) => {
+      if (this.ptt === v) return;
+      this.ptt = v;
+      this.aplicarMudo();
+      this.mudou();
+    };
+    if (apertado) definir(true);
+    else if (this.ptt) this.timerPtt = setTimeout(() => definir(false), SOLTAR_PTT_MS);
+  }
+
+  /** Modo do microfone: 'voz' (detecção de voz) ou 'ptt' (apertar para falar). */
+  async definirModoMic(modo) {
+    await this.app.config.definir({ modoMic: modo === 'ptt' ? 'ptt' : 'voz' });
+    this.ptt = false;
+    this.aplicarMudo();
+    this.mudou();
+  }
+
+  /** Sensibilidade: null = automática; número = limiar em dB (LIMIAR_MIN_DB..LIMIAR_MAX_DB). */
+  async definirLimiar(db) {
+    const valor = Number.isFinite(db) ? Math.min(LIMIAR_MAX_DB, Math.max(LIMIAR_MIN_DB, Math.round(db))) : null;
+    await this.app.config.definir({ limiarMic: valor });
+    this.aplicarMudo();
+    this.mudou();
+  }
+
+  /** Volume atual do meu microfone em dB (para o medidor das configurações), ou null fora de chamada. */
+  nivelLocal() {
+    const analisador = this.medidores.get('eu');
+    return analisador ? emDb(rmsDe(analisador, new Float32Array(analisador.fftSize || 512))) : null;
+  }
+
+  // ---------- volume por pessoa ----------
+
+  volumeDe(autor) {
+    const v = this.pref('volumes')?.[autor];
+    return Number.isFinite(v) ? Math.min(VOLUME_MAX, Math.max(0, v)) : 1;
+  }
+
+  mutadoPorMim(autor) {
+    return (this.pref('mutadosPorMim') ?? []).includes(autor);
+  }
+
+  /** Volume de uma pessoa (0..VOLUME_MAX; 1 = normal), só para mim. */
+  async definirVolume(autor, volume) {
+    const v = Math.min(VOLUME_MAX, Math.max(0, Number(volume) || 0));
+    const volumes = { ...this.pref('volumes') };
+    if (Math.abs(v - 1) < 0.005) delete volumes[autor];
+    else volumes[autor] = Math.round(v * 100) / 100;
+    await this.app.config.definir({ volumes });
+    this.aplicarAudio();
+    this.mudou();
+  }
+
+  /** Silencia (ou volta a ouvir) uma pessoa só para mim. */
+  async alternarMutadoPorMim(autor) {
+    const lista = this.pref('mutadosPorMim') ?? [];
+    await this.app.config.definir({ mutadosPorMim: lista.includes(autor) ? lista.filter((x) => x !== autor) : [...lista, autor] });
+    this.aplicarAudio();
+    this.mudou();
+  }
+
+  aplicarAudio() {
+    for (const r of this.recebidos.values()) this.ajustarAudio(r);
+  }
+
+  /** O microfone dessa pessoa não deve tocar aqui (silenciada por mim ou por um admin)? */
+  calado(autor) {
+    return this.mutadoPorMim(autor) || this.silenciadoNoGrupo(autor);
+  }
+
+  ajustarAudio(r) {
+    if (!r.audio) return;
+    const doMic = r.tipo === 'audio';
+    r.audio.muted = this.surdo || (doMic && this.calado(r.autor));
+    const volume = doMic ? this.volumeDe(r.autor) : 1;
+    if (volume > 1 && this.ctx?.createGain && this.ctx.createMediaStreamDestination) {
+      if (!r.reforco) {
+        // O Chrome só entrega áudio WebRTC remoto ao WebAudio se o stream também estiver num elemento de mídia.
+        const fonte = new Audio();
+        fonte.muted = true;
+        fonte.srcObject = r.stream;
+        tocar(fonte);
+        const origem = this.ctx.createMediaStreamSource(r.stream);
+        const ganho = this.ctx.createGain();
+        const destino = this.ctx.createMediaStreamDestination();
+        origem.connect(ganho);
+        ganho.connect(destino);
+        r.reforco = { fonte, origem, ganho };
+        r.audio.srcObject = destino.stream;
+        tocar(r.audio);
+      }
+      r.reforco.ganho.gain.value = volume;
+      r.audio.volume = 1;
+    } else {
+      this.desfazerReforco(r, true);
+      r.audio.volume = Math.min(1, volume);
+    }
+  }
+
+  desfazerReforco(r, voltarAoNormal) {
+    if (!r.reforco) return;
+    const { fonte, origem } = r.reforco;
+    r.reforco = null;
+    try {
+      origem.disconnect();
+    } catch {}
+    fonte.pause();
+    fonte.srcObject = null;
+    if (voltarAoNormal && r.audio) {
+      r.audio.srcObject = r.stream;
+      tocar(r.audio);
+    }
   }
 
   // ---------- indicador de fala ----------
@@ -476,17 +674,26 @@ export class Voz extends EventTarget {
   atualizarFala(agoraMs = Date.now()) {
     const buf = new Float32Array(512);
     const agora = new Set();
+    const autorDe = new Map([...this.recebidos.values()].filter((r) => r.tipo === 'audio').map((r) => [r.peerId, r.autor]));
+    let aberta = false;
     for (const [chave, analisador] of this.medidores) {
-      // Mudo ou ensurdecido: o próprio microfone não acende (nem o resto de som de antes de mutar).
-      if (chave === 'eu' && (this.mudo || this.surdo)) {
+      const eu = chave === 'eu';
+      // Mudo, ensurdecido ou silenciado: o próprio microfone não acende (nem o resto de som de antes de mutar).
+      // De quem eu não ouço (silenciado por mim ou por um admin), também não.
+      if (eu ? this.mudo || this.surdo || this.silenciado : this.calado(autorDe.get(chave))) {
         this.ultimaFala.delete(chave);
         continue;
       }
-      analisador.getFloatTimeDomainData(buf);
-      let soma = 0;
-      for (const v of buf) soma += v * v;
-      if (Math.sqrt(soma / buf.length) > LIMIAR_FALA) this.ultimaFala.set(chave, agoraMs);
-      if (agoraMs - (this.ultimaFala.get(chave) ?? -Infinity) < SEGURAR_FALA_MS) agora.add(chave);
+      const limiar = (eu && this.limiarManual) || LIMIAR_FALA;
+      if (rmsDe(analisador, buf) > limiar) this.ultimaFala.set(chave, agoraMs);
+      if (agoraMs - (this.ultimaFala.get(chave) ?? -Infinity) >= SEGURAR_FALA_MS) continue;
+      if (eu) aberta = true;
+      // No "apertar para falar", eu só acendo quando estou transmitindo.
+      if (!eu || !this.modoPtt || this.ptt) agora.add(chave);
+    }
+    if (aberta !== this.vozAberta) {
+      this.vozAberta = aberta;
+      if (this.limiarManual != null && !this.modoPtt) this.aplicarMudo();
     }
     const mudouFala = agora.size !== this.falando.size || [...agora].some((k) => !this.falando.has(k));
     if (mudouFala) {

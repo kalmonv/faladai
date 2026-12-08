@@ -3,7 +3,8 @@ import { usarApp, doApp } from '../contexto.js';
 import Bloco from '../comum/Bloco.vue';
 import Interruptor from '../comum/Interruptor.vue';
 import Dispositivos from './Dispositivos.vue';
-import TesteMic from './TesteMic.vue';
+import ModoMic from './ModoMic.vue';
+import SensibilidadeMic from './SensibilidadeMic.vue';
 
 const { app } = usarApp();
 const v = app.voz;
@@ -32,5 +33,9 @@ const filtro = doApp(() => ({
   <Bloco titulo="Dispositivos">
     <Dispositivos />
   </Bloco>
-  <TesteMic />
+  <ModoMic />
+  <SensibilidadeMic />
+  <p class="ajuda">
+    Volume de cada pessoa e "silenciar para mim": clique no nome dela no canal de voz (ou botão direito no quadro dela).
+  </p>
 </template>

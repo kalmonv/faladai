@@ -8,6 +8,7 @@ import Principal from './principal/Principal.vue';
 import Configuracoes from './config/Configuracoes.vue';
 import DialogoTexto from './comum/DialogoTexto.vue';
 import SeletorEmoji from './comum/SeletorEmoji.vue';
+import MenuVoz from './comum/MenuVoz.vue';
 
 const { app } = usarApp();
 const temIdentidade = doApp(() => app.temIdentidade);
@@ -39,4 +40,5 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', aoMudarHash));
   <Configuracoes v-if="temIdentidade && configuracoes" />
   <DialogoTexto />
   <SeletorEmoji />
+  <MenuVoz v-if="temIdentidade" />
 </template>

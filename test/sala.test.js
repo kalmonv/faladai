@@ -204,3 +204,94 @@ describe('Sala: política de acesso', () => {
     expect(enviados.map((m) => m.dados.t)).toEqual(['ola', 'resumo']);
   });
 });
+
+describe('Sala: status e "digitando"', () => {
+  it('status vem no "ola" e em mensagens "status"; valor desconhecido vira online', async () => {
+    const { sala, enviados } = await novaSala({ status: 'ocupado' });
+    const ana = await chaves();
+    const p1 = await conectar(sala, enviados, 'p1', ana);
+    // Meu "ola" leva meu status.
+    expect(enviados.findLast((m) => m.para === 'p1' && m.dados.t === 'ola').dados.status).toBe('ocupado');
+
+    await sala.tratar(p1, msg({ t: 'ola', voz: null, status: 'ausente' }));
+    expect(sala.statusDe(ana.pub)).toBe('ausente');
+    await sala.tratar(p1, msg({ t: 'status', s: 'hackeado' }));
+    expect(sala.statusDe(ana.pub)).toBe('online');
+    expect(sala.statusDe('ninguem')).toBeNull();
+
+    sala.anunciarStatus('ausente');
+    expect(enviados.findLast((m) => m.para === 'p1').dados).toEqual({ t: 'status', s: 'ausente' });
+  });
+
+  it('digitando: vale por alguns segundos, some quando a mensagem chega', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sala, enviados } = await novaSala();
+      const ana = await chaves();
+      const p1 = await conectar(sala, enviados, 'p1', ana);
+      await sala.tratar(p1, msg({ t: 'digitando', canal: 'geral' }));
+      expect(sala.quemDigita('geral')).toEqual([ana.pub]);
+      expect(sala.quemDigita('outro')).toEqual([]);
+
+      vi.advanceTimersByTime(7000);
+      expect(sala.quemDigita('geral')).toEqual([]);
+
+      await sala.tratar(p1, msg({ t: 'digitando', canal: 'geral' }));
+      await sala.tratar(p1, msg({ t: 'entradas', e: [{ autor: ana.pub, tipo: 'msg.criar' }] }));
+      expect(sala.quemDigita('geral')).toEqual([]);
+
+      // Canal com formato inválido é ignorado.
+      await sala.tratar(p1, msg({ t: 'digitando', canal: '../x' }));
+      expect(sala.digitando.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('quem não é membro aceito não anuncia "digitando" nem status', async () => {
+    const { sala, enviados } = await novaSala({ politica: () => ({ completo: false, banido: false, restringir: true }) });
+    const ana = await chaves();
+    const p1 = await conectar(sala, enviados, 'p1', ana);
+    await sala.tratar(p1, msg({ t: 'ola', voz: null, status: 'online' }));
+    await sala.tratar(p1, msg({ t: 'digitando', canal: 'geral' }));
+    expect(sala.statusDe(ana.pub)).toBeNull();
+    expect(sala.quemDigita('geral')).toEqual([]);
+  });
+});
+
+describe('Sala: tirar alguém da voz', () => {
+  it('vale só de quem pode moderar o alvo: some a presença dele e avisa (o app do alvo sai)', async () => {
+    const dono = await chaves();
+    const ana = await chaves();
+    const bia = await chaves();
+    const { sala, enviados } = await novaSala({ podeModerar: (ator, alvo) => ator === dono.pub && alvo !== dono.pub });
+    const pDono = await conectar(sala, enviados, 'p1', dono);
+    const pAna = await conectar(sala, enviados, 'p2', ana);
+    const pBia = await conectar(sala, enviados, 'p3', bia);
+    for (const p of [pDono, pAna, pBia]) await sala.tratar(p, msg({ t: 'ola', voz: 'sala' }));
+    const avisos = [];
+    sala.addEventListener('expulsoVoz', (ev) => avisos.push(ev.detail));
+
+    await sala.tratar(pBia, msg({ t: 'voz-expulsar', alvo: ana.pub, canal: 'sala' })); // Bia não é admin
+    await sala.tratar(pDono, msg({ t: 'voz-expulsar', alvo: ana.pub, canal: 'outro' })); // Ana não está nesse canal
+    expect(sala.participantesVoz('sala').map((p) => p.autor)).toEqual([dono.pub, ana.pub, bia.pub]);
+
+    await sala.tratar(pDono, msg({ t: 'voz-expulsar', alvo: ana.pub, canal: 'sala' }));
+    expect(sala.participantesVoz('sala').map((p) => p.autor)).toEqual([dono.pub, bia.pub]);
+    expect(avisos.at(-1)).toEqual({ alvo: ana.pub, canal: 'sala', por: dono.pub });
+
+    // Se ela entrar de novo, aparece de novo (tirar da voz não é banir).
+    await sala.tratar(pAna, msg({ t: 'voz', canal: 'sala' }));
+    expect(sala.participantesVoz('sala').length).toBe(3);
+  });
+
+  it('expulsarVoz manda para todos e aplica aqui também', async () => {
+    const ana = await chaves();
+    const { sala, enviados } = await novaSala();
+    const p = await conectar(sala, enviados, 'p1', ana);
+    await sala.tratar(p, msg({ t: 'ola', voz: 'sala' }));
+    sala.expulsarVoz(ana.pub, 'sala');
+    expect(enviados.at(-1)).toEqual({ para: 'p1', dados: { t: 'voz-expulsar', alvo: ana.pub, canal: 'sala' } });
+    expect(sala.participantesVoz('sala')).toEqual([]);
+  });
+});

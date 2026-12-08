@@ -98,7 +98,14 @@ async function mudarAprovacao(ev) {
           :class="it.tipo === 'offline' ? 'opacity-40 hover:opacity-80' : ''"
           :title="it.mb.pub"
         >
-          <Avatar :pub="it.mb.pub" :nome="nome(it.mb.pub)" :falante="chaveVoz.get(it.mb.pub) ?? null" tamanho="size-8 text-xs" />
+          <Avatar
+            :pub="it.mb.pub"
+            :nome="nome(it.mb.pub)"
+            :grupo="g.id"
+            :falante="chaveVoz.get(it.mb.pub) ?? null"
+            :status="it.tipo === 'online' ? app.statusDe(g.id, it.mb.pub) : null"
+            tamanho="size-8 text-xs"
+          />
           <span class="reticencias flex-1">{{ nome(it.mb.pub) + selo(it.mb) }}</span>
           <span
             v-if="it.acoes.length"

@@ -2,6 +2,7 @@
 // Painel da voz conectada: canal, sair, aviso de "só ouvindo" e botões de câmera, tela e supressão de ruído.
 import { usarApp, doApp } from '../contexto.js';
 import { explicarErroMic } from '../util.js';
+import { nomeTecla } from '../teclasVoz.js';
 
 const { app } = usarApp();
 
@@ -13,6 +14,10 @@ const v = doApp(() => {
   return {
     local: `${g?.estado.canais.get(voz.atual?.canal)?.nome ?? '?'} / ${g?.estado.nome ?? '?'}`,
     semMic: voz.semMicrofone,
+    silenciado: voz.silenciado,
+    ptt: voz.modoPtt && !voz.semMicrofone,
+    apertado: voz.ptt,
+    tecla: nomeTecla(app.config.get('teclaPtt')),
     motivo: explicarErroMic(voz.motivoSemMic),
     camera: voz.camera,
     tela: voz.tela,
@@ -52,6 +57,12 @@ async function alternarSupressao() {
   }
 }
 
+// Botão de "apertar para falar" (principalmente para o celular, sem teclado).
+function segurar(ev, sim) {
+  if (sim) ev.currentTarget.setPointerCapture?.(ev.pointerId);
+  app.voz.apertarPtt(sim);
+}
+
 const botao = (ligado, alerta = false) => [
   'flex-1 rounded px-1 py-1.5 text-[13px]',
   alerta ? 'bg-alerta/20 text-alerta' : ligado ? 'bg-sucesso text-white' : 'bg-fundo-3 hover:bg-fundo-4',
@@ -71,6 +82,20 @@ const botao = (ligado, alerta = false) => [
       <span class="flex-1" :title="v.motivo">👂 Só ouvindo — sem microfone</span>
       <button type="button" class="btn btn-xs flex-none" @click="tentarMicrofone">Tentar de novo</button>
     </div>
+    <div v-if="v.silenciado" class="mt-2 rounded bg-perigo/15 px-2 py-1.5 text-xs text-perigo">🚫 Um admin silenciou você nesta voz</div>
+    <button
+      v-else-if="v.ptt"
+      type="button"
+      class="mt-2 w-full touch-none rounded py-2 text-sm font-semibold select-none"
+      :class="v.apertado ? 'bg-sucesso text-white' : 'bg-fundo-3 hover:bg-fundo-4'"
+      :title="`Segure para falar (ou a tecla ${v.tecla})`"
+      @pointerdown="segurar($event, true)"
+      @pointerup="segurar($event, false)"
+      @pointercancel="segurar($event, false)"
+      @contextmenu.prevent
+    >
+      {{ v.apertado ? '🎙 Falando…' : `🎙 Segure para falar · ${v.tecla}` }}
+    </button>
     <div class="mt-2 flex gap-1.5">
       <button
         type="button"

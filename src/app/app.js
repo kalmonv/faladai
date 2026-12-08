@@ -3,14 +3,19 @@
 
 import { aleatorio, sha256, b64url } from '../core/bytes.js';
 import { gerarChaves, carregarChaves, assinar, verificar } from '../core/identidade.js';
-import { Relogio } from '../core/relogio.js';
+import { Relogio, ler as lerHlc, formatar as formatarHlc } from '../core/relogio.js';
 import { criarEntrada, validarEntrada } from '../core/entrada.js';
-import { construirEstado, estadoVazio, emojiValido, statusDe, ehAdmin, podeModerar, MAX_ANEXOS, MAX_ARQUIVO } from '../core/estado.js';
+import {
+  construirEstado, estadoVazio, emojiValido, statusDe, ehAdmin, podeModerar, canaisVisiveis, nomeDe,
+  MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO,
+} from '../core/estado.js';
+import { mencionaA, textoSimples } from '../core/mencoes.js';
+import { curta } from '../core/identidade.js';
 import { politica, entradasVisiveis } from '../core/acesso.js';
 import { exportarBackup, importarBackup } from '../core/backup.js';
 import { gerarArquivoBackup, lerArquivoBackup } from '../core/backupCompleto.js';
 import { abrirBanco, inserirEntradas, entradasDoGrupo, ultimoSeq } from '../db/banco.js';
-import { Sala } from '../net/sala.js';
+import { Sala, STATUS } from '../net/sala.js';
 import { opcoesRede } from '../net/rede.js';
 import { Config } from './config.js';
 import { Voz } from './voz.js';
@@ -52,6 +57,10 @@ export class App extends EventTarget {
     this.grupos = new Map();
     this.baixando = new Map(); // hash -> Promise<Blob>
     this.tarefas = new Set(); // publicações automáticas em andamento
+    this.foto = null; // { hash, mime, tamanho } da minha foto de perfil
+    this.ultimoDigitando = new Map(); // `grupo|canal` -> quando avisei "digitando" pela última vez
+    this.cacheNaoLidas = new WeakMap(); // estado -> { versao, r }
+    this.versaoLidas = 0;
     this.voz = new Voz(this);
     this.voz.addEventListener('mudou', () => this.avisar());
     this.config.addEventListener('mudou', () => this.avisar());
@@ -69,10 +78,13 @@ export class App extends EventTarget {
    */
   async iniciar() {
     await this.config.carregar();
+    // Primeira vez com contagem de não lidas: o que já existia conta como lido.
+    if (this.config.get('lidasDesde') == null) await this.config.definir({ lidasDesde: Date.now() });
     const reg = await this.db.identidade.get('eu');
     if (!reg) return this.avisar();
     this.chaves = await carregarChaves(reg);
     this.nome = reg.nome;
+    this.foto = reg.foto ?? null;
 
     for (const g of await this.db.grupos.toArray()) await this.abrirGrupo(g);
     this.avisar();
@@ -100,10 +112,38 @@ export class App extends EventTarget {
     if (!nome) return;
     this.nome = nome;
     await this.db.identidade.update('eu', { nome });
+    await this.publicarPerfil();
+  }
+
+  /** O que vai em perfil.definir (o perfil inteiro: sem foto = sem foto). */
+  dadosPerfil() {
+    return this.foto ? { nome: this.nome, foto: this.foto } : { nome: this.nome };
+  }
+
+  /** Publica o perfil em todos os grupos em que sou membro aceito. */
+  async publicarPerfil() {
     for (const g of this.grupos.values()) {
-      if (!g.precisaSync && g.meuStatus === 'aceito') await this.publicar(g.id, 'perfil.definir', { nome });
+      if (!g.precisaSync && g.meuStatus === 'aceito') await this.publicar(g.id, 'perfil.definir', this.dadosPerfil());
     }
     this.avisar();
+  }
+
+  /**
+   * Foto de perfil: `imagem` é um Blob já reduzido (webp/png/jpeg, até MAX_FOTO), ou null para tirar.
+   * Fica no banco como arquivo "enviado" (nunca é limpo) e os outros baixam pelo hash, como um anexo.
+   */
+  async definirFoto(imagem) {
+    let foto = null;
+    if (imagem) {
+      if (!['image/webp', 'image/png', 'image/jpeg'].includes(imagem.type)) throw new Error('Formato de imagem não suportado');
+      if (imagem.size > MAX_FOTO) throw new Error('Imagem grande demais');
+      const hash = await hashDe(imagem);
+      await this.db.arquivos.put({ hash, blob: imagem, mime: imagem.type, nome: 'foto-perfil', origem: 'enviado' });
+      foto = { hash, mime: imagem.type, tamanho: imagem.size };
+    }
+    this.foto = foto;
+    await this.db.identidade.update('eu', { foto });
+    await this.publicarPerfil();
   }
 
   /**
@@ -337,12 +377,12 @@ export class App extends EventTarget {
     this.avisar();
   }
 
-  async abrirGrupo({ id, secret, precisaSync = false }) {
+  async abrirGrupo({ id, secret, precisaSync = false, entrouEm = 0 }) {
     const entradas = await entradasDoGrupo(this.db, id);
     for (const e of entradas) this.relogio.observar(e.hlc);
     const g = {
       id, secret, entradas, estado: estadoVazio(id), sala: null, perfilEnviado: false, pedidoEnviado: false,
-      meuStatus: null, precisaSync, seqRemoto: 0, resumosDe: new Set(),
+      meuStatus: null, precisaSync, seqRemoto: 0, resumosDe: new Set(), entrouEm,
     };
     this.grupos.set(id, g);
     this.recalcular(g);
@@ -360,14 +400,17 @@ export class App extends EventTarget {
       rtcConfig,
       assinar: async (bytes) => b64url(await assinar(this.chaves.privateKey, bytes)),
       politica: (autor) => politica(g.estado, this.eu, autor),
+      podeModerar: (ator, alvo) => podeModerar(g.estado, ator, alvo),
       // Sem autor = tudo (uso interno). Para um peer, só o que a política permite ele ver.
       obterEntradas: async (autor) =>
         autor == null || politica(g.estado, this.eu, autor).completo ? g.entradas : entradasVisiveis(g.entradas, autor),
       receber: (lista) => this.receber(g.id, lista),
+      status: this.config.get('status'),
       obterArquivo: (hash) => this.arquivoLocal(hash),
     });
     g.sala.addEventListener('mudou', () => this.avisar());
     g.sala.addEventListener('resumo', (ev) => this.aoReceberResumo(g, ev.detail.r, ev.detail.autor));
+    g.sala.addEventListener('expulsoVoz', (ev) => this.aoExpulsarVoz(g, ev.detail));
     g.sala.iniciar().catch((err) => console.warn('[app] sala', err));
   }
 
@@ -454,7 +497,24 @@ export class App extends EventTarget {
       g.entradas.push(e);
     }
     this.recalcular(g);
+    this.avisarMensagens(g, novas);
     this.avisar();
+  }
+
+  /**
+   * Evento 'mensagem' ({ grupo, m, mencao }) para cada mensagem nova de outra pessoa (notificações).
+   * Histórico antigo que chega na sincronização não conta.
+   */
+  avisarMensagens(g, novas) {
+    if (g.meuStatus !== 'aceito') return;
+    for (const e of novas) {
+      if (e.tipo !== 'msg.criar' || e.autor === this.eu) continue;
+      if (Date.now() - lerHlc(e.hlc).ms > 2 * 60_000) continue;
+      const m = g.estado.msgPorId.get(e.id);
+      if (!m || m.apagado) continue;
+      const mencao = mencionaA(m, this.eu, m.respondeA ? g.estado.msgPorId.get(m.respondeA) : null);
+      this.dispatchEvent(new CustomEvent('mensagem', { detail: { grupo: g.id, m, mencao } }));
+    }
   }
 
   recalcular(g) {
@@ -472,14 +532,18 @@ export class App extends EventTarget {
         this.emSegundoPlano(() => this.pedirEntrada(g.id));
       }
       // Ao terminar de sincronizar um grupo em que entramos, publica nosso apelido.
-      if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && !s.membros.get(this.eu)?.nome) {
+      // Também quando minha foto mudou enquanto este grupo estava fora de alcance.
+      const meu = s.membros.get(this.eu);
+      const fotoDesatualizada = !!this.foto && meu?.foto?.hash !== this.foto.hash;
+      if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && (!meu?.nome || fotoDesatualizada)) {
         g.perfilEnviado = true;
-        this.emSegundoPlano(() => this.publicar(g.id, 'perfil.definir', { nome: this.nome }));
+        this.emSegundoPlano(() => this.publicar(g.id, 'perfil.definir', this.dadosPerfil()));
       }
     }
 
     if (g.precisaSync) this.emSegundoPlano(() => this.liberarSeSincronizado(g));
     g.sala?.reavaliar?.();
+    if (this.voz.atual?.grupo === g.id) this.voz.atualizar(); // ex.: um admin me silenciou na voz
     // Acabei de ser aceito: peço o histórico a todos (antes eu só via o meu pedido).
     if (antes && antes !== 'aceito' && g.meuStatus === 'aceito') g.sala?.ressincronizar?.();
   }
@@ -535,6 +599,144 @@ export class App extends EventTarget {
     return this.publicar(grupoId, 'grupo.aprovacao', { ativa: !!ativa });
   }
 
+  // ---------- canais (só o dono) ----------
+
+  exigirDono(grupoId) {
+    const g = this.grupos.get(grupoId);
+    if (!g || g.estado.dono !== this.eu) throw new Error('Só o dono do grupo gerencia os canais');
+    return g;
+  }
+
+  renomearCanal(grupoId, id, nome) {
+    this.exigirDono(grupoId);
+    nome = (nome ?? '').trim().slice(0, 32);
+    if (!nome) throw new Error('Escolha um nome');
+    return this.publicar(grupoId, 'canal.renomear', { id, nome });
+  }
+
+  async apagarCanal(grupoId, id) {
+    this.exigirDono(grupoId);
+    if (this.voz.atual?.grupo === grupoId && this.voz.atual?.canal === id) await this.voz.sair();
+    return this.publicar(grupoId, 'canal.apagar', { id });
+  }
+
+  /** Move um canal uma posição (delta -1 = sobe, +1 = desce) entre os do mesmo tipo. */
+  moverCanal(grupoId, id, delta) {
+    const { estado } = this.exigirDono(grupoId);
+    const canal = estado.canais.get(id);
+    if (!canal || canal.apagado) throw new Error('Canal não encontrado');
+    const mesmos = canaisVisiveis(estado, canal.tipo);
+    const i = mesmos.indexOf(canal);
+    const j = i + delta;
+    if (j < 0 || j >= mesmos.length) return null;
+    [mesmos[i], mesmos[j]] = [mesmos[j], mesmos[i]];
+    const outros = canaisVisiveis(estado, canal.tipo === 'texto' ? 'voz' : 'texto');
+    const ids = (canal.tipo === 'texto' ? [...mesmos, ...outros] : [...outros, ...mesmos]).map((c) => c.id);
+    return this.publicar(grupoId, 'canal.ordenar', { ids });
+  }
+
+  // ---------- fixar e buscar ----------
+
+  fixarMensagem(grupoId, msgId, fixar = true) {
+    const g = this.grupos.get(grupoId);
+    if (!g || !ehAdmin(g.estado, this.eu)) throw new Error('Só admins fixam mensagens');
+    return this.publicar(grupoId, fixar ? 'msg.fixar' : 'msg.desfixar', { alvo: msgId });
+  }
+
+  /** Busca no texto (e nos nomes de anexos) de todos os canais de texto do grupo; mais recentes primeiro. */
+  buscarMensagens(grupoId, termo, limite = 50) {
+    const g = this.grupos.get(grupoId);
+    const normalizar = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = normalizar((termo ?? '').trim());
+    if (!g?.estado.pronto || !q) return [];
+    const est = g.estado;
+    const nome = (pub) => nomeDe(est, pub) ?? curta(pub);
+    const achadas = [];
+    for (const canal of canaisVisiveis(est, 'texto')) {
+      for (const m of est.mensagens.get(canal.id) ?? []) {
+        if (m.apagado) continue;
+        const texto = [textoSimples(m.texto, nome), ...m.anexos.map((a) => a.nome)].join(' ');
+        if (normalizar(texto).includes(q)) achadas.push(m);
+      }
+    }
+    return achadas.sort((a, b) => (a.hlc < b.hlc ? 1 : -1)).slice(0, limite);
+  }
+
+  // ---------- leitura (não lidas) ----------
+
+  /** hlc da última mensagem lida no canal (antes do primeiro uso / de entrar no grupo conta como lido). */
+  lidaDe(grupoId, canal) {
+    const salva = this.config.get('lidas')?.[grupoId]?.[canal];
+    if (salva) return salva;
+    const g = this.grupos.get(grupoId);
+    return formatarHlc(Math.max(this.config.get('lidasDesde') ?? 0, g?.entrouEm ?? 0), 0);
+  }
+
+  async marcarLido(grupoId, canal, hlc) {
+    if (!hlc || hlc <= this.lidaDe(grupoId, canal)) return;
+    const lidas = this.config.get('lidas') ?? {};
+    this.versaoLidas++;
+    await this.config.definir({ lidas: { ...lidas, [grupoId]: { ...lidas[grupoId], [canal]: hlc } } });
+  }
+
+  /** { total, mencoes, canais: Map(canal -> { n, mencoes }) } de mensagens de outros ainda não lidas. */
+  naoLidas(grupoId) {
+    const g = this.grupos.get(grupoId);
+    const vazio = { total: 0, mencoes: 0, canais: new Map() };
+    if (!g?.estado.pronto || g.meuStatus !== 'aceito') return vazio;
+    const cache = this.cacheNaoLidas.get(g.estado);
+    if (cache?.versao === this.versaoLidas) return cache.r;
+
+    const est = g.estado;
+    const r = { total: 0, mencoes: 0, canais: new Map() };
+    for (const canal of canaisVisiveis(est, 'texto')) {
+      const lida = this.lidaDe(g.id, canal.id);
+      let n = 0;
+      let mencoes = 0;
+      const msgs = est.mensagens.get(canal.id) ?? [];
+      // Do fim para o começo: para no primeiro já lido (a lista está em ordem de hlc).
+      for (let i = msgs.length - 1; i >= 0 && msgs[i].hlc > lida; i--) {
+        const m = msgs[i];
+        if (m.apagado || m.autor === this.eu) continue;
+        n++;
+        if (mencionaA(m, this.eu, m.respondeA ? est.msgPorId.get(m.respondeA) : null)) mencoes++;
+      }
+      if (n) r.canais.set(canal.id, { n, mencoes });
+      r.total += n;
+      r.mencoes += mencoes;
+    }
+    this.cacheNaoLidas.set(est, { versao: this.versaoLidas, r });
+    return r;
+  }
+
+  // ---------- presença: status e "digitando" ----------
+
+  async definirStatus(status) {
+    if (!STATUS.includes(status)) throw new Error('Status inválido');
+    await this.config.definir({ status });
+    for (const g of this.grupos.values()) g.sala?.anunciarStatus?.(status);
+    this.avisar();
+  }
+
+  /** 'online' | 'ausente' | 'ocupado' para quem está conectado; null = offline. */
+  statusDe(grupoId, pub) {
+    if (pub === this.eu) return this.config.get('status');
+    return this.salaDe(grupoId)?.statusDe?.(pub) ?? null;
+  }
+
+  /** Avisa os outros que estou digitando (no máximo a cada 3 s por canal). */
+  anunciarDigitando(grupoId, canal) {
+    const chave = `${grupoId}|${canal}`;
+    const agora = Date.now();
+    if (agora - (this.ultimoDigitando.get(chave) ?? 0) < 3000) return;
+    this.ultimoDigitando.set(chave, agora);
+    this.salaDe(grupoId)?.anunciarDigitando?.(canal);
+  }
+
+  quemDigita(grupoId, canal) {
+    return (this.salaDe(grupoId)?.quemDigita?.(canal) ?? []).filter((a) => a !== this.eu);
+  }
+
   // ---------- arquivos ----------
 
   /**
@@ -564,6 +766,7 @@ export class App extends EventTarget {
 
   /** Envia texto (e anexos, se houver), opcionalmente como resposta a outra mensagem. */
   async enviarMensagem(grupoId, canal, texto, { arquivos = [], respondeA } = {}) {
+    this.ultimoDigitando.delete(`${grupoId}|${canal}`); // a próxima digitação avisa na hora
     if (arquivos.length) return this.enviarComAnexos(grupoId, canal, texto, arquivos, { respondeA });
     return this.publicar(grupoId, 'msg.criar', { canal, texto: texto.trim(), respondeA });
   }
@@ -666,7 +869,36 @@ export class App extends EventTarget {
       const v = this.voz;
       lista.unshift({ chave: 'eu', autor: this.eu, camera: v.camera, tela: v.tela, semMic: v.semMicrofone, mudo: v.mudo, surdo: v.surdo });
     }
+    for (const p of lista) {
+      p.silenciado = this.silenciadoNaVoz(grupoId, p.autor);
+      p.mutadoPorMim = p.chave !== 'eu' && this.voz.mutadoPorMim(p.autor);
+    }
     return lista;
+  }
+
+  /** Um admin silenciou esta pessoa na voz do grupo? */
+  silenciadoNaVoz(grupoId, pub) {
+    return !!this.grupos.get(grupoId)?.estado.membros.get(pub)?.silenciadoVoz;
+  }
+
+  /** Silencia (ou libera) alguém na voz do grupo, para todos. Fica no log até ser desfeito. */
+  silenciarVoz(grupoId, chave, silenciado = true) {
+    return this.moderar(grupoId, 'voz.silenciar', chave, { silenciado: !!silenciado });
+  }
+
+  /** Tira alguém do canal de voz em que está agora (não impede de voltar). */
+  expulsarVoz(grupoId, chave, canal) {
+    const g = this.grupos.get(grupoId);
+    if (!g?.sala) throw new Error('Grupo desconhecido');
+    if (!podeModerar(g.estado, this.eu, chave)) throw new Error('Você não tem permissão para isso');
+    g.sala.expulsarVoz(chave, canal);
+  }
+
+  /** Um admin me tirou do canal de voz em que estou: saio e aviso a interface. */
+  aoExpulsarVoz(g, { alvo, canal, por }) {
+    if (alvo !== this.eu || this.voz.atual?.grupo !== g.id || this.voz.atual?.canal !== canal) return;
+    this.voz.sair().catch(() => {});
+    this.dispatchEvent(new CustomEvent('expulsoVoz', { detail: { grupo: g.id, canal, por: nomeDe(g.estado, por) ?? curta(por) } }));
   }
 
   // ---------- consultas para a interface ----------

@@ -1,10 +1,12 @@
 // Testa o App completo (banco + log + estado + protocolo de sync) com uma rede falsa em memória,
 // no lugar do peerlink/WebRTC.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { App } from '../src/app/app.js';
 import { resumo, faltantes } from '../src/core/sync.js';
 import { entradasVisiveis, filtrarRecebidas } from '../src/core/acesso.js';
+import { marcarMencao } from '../src/core/mencoes.js';
+import { canaisVisiveis } from '../src/core/estado.js';
 
 class RedeFalsa {
   constructor() {
@@ -98,6 +100,11 @@ class SalaFalsa extends EventTarget {
   }
   participantesVoz() {
     return [];
+  }
+  expulsarVoz(alvo, canal) {
+    for (const v of this.vizinhos()) {
+      if (v.podeModerar(this.eu, alvo)) v.dispatchEvent(new CustomEvent('expulsoVoz', { detail: { alvo, canal, por: this.eu } }));
+    }
   }
   get conectados() {
     return this.vizinhos().length;
@@ -580,5 +587,156 @@ describe('App com rede falsa', () => {
     expect(a2.eu).toBe(a1.eu);
     expect(a2.nome).toBe('Ana');
     expect(a2.grupo(g).estado.mensagens.get('geral')[0].texto).toBe('salvo');
+  });
+});
+
+describe('App: conversa (não lidas, menções, busca, canais, fixar, foto)', () => {
+  async function dupla() {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma');
+    const bia = await pessoa(rede, 'Bia');
+    await entrarAceito(rede, ana, bia, g);
+    return { rede, ana, bia, g };
+  }
+
+  it('não lidas: conta mensagens de outros depois da última lida; marcar lido zera', async () => {
+    const { rede, ana, bia, g } = await dupla();
+    expect(bia.naoLidas(g).total).toBe(0); // o que existia antes de entrar conta como lido
+
+    await ana.enviarMensagem(g, 'geral', 'oi turma');
+    await ana.enviarMensagem(g, 'geral', `fala ${marcarMencao(bia.eu)}`);
+    await bia.enviarMensagem(g, 'geral', 'minha própria não conta');
+    await rede.ocioso();
+
+    const r = bia.naoLidas(g);
+    expect(r).toMatchObject({ total: 2, mencoes: 1 });
+    expect(r.canais.get('geral')).toEqual({ n: 2, mencoes: 1 });
+
+    const ultima = bia.grupo(g).estado.mensagens.get('geral').at(-1);
+    await bia.marcarLido(g, 'geral', ultima.hlc);
+    expect(bia.naoLidas(g).total).toBe(0);
+    // Lido não volta atrás.
+    await bia.marcarLido(g, 'geral', '0000000000001-000000');
+    expect(bia.lidaDe(g, 'geral')).toBe(ultima.hlc);
+  });
+
+  it('avisa cada mensagem nova de outra pessoa, marcando menções e respostas a mim', async () => {
+    const { rede, ana, bia, g } = await dupla();
+    const avisos = [];
+    bia.addEventListener('mensagem', (ev) => avisos.push(ev.detail));
+
+    const minha = await bia.enviarMensagem(g, 'geral', 'pergunta');
+    await rede.ocioso();
+    await ana.enviarMensagem(g, 'geral', 'sem menção');
+    await ana.enviarMensagem(g, 'geral', 'resposta', { respondeA: minha.id });
+    await ana.enviarMensagem(g, 'geral', `ei ${marcarMencao(bia.eu)}`);
+    await rede.ocioso();
+
+    expect(avisos.map((a) => [a.m.texto, a.mencao])).toEqual([
+      ['sem menção', false],
+      ['resposta', true],
+      [`ei ${marcarMencao(bia.eu)}`, true],
+    ]);
+    expect(avisos.every((a) => a.grupo === g)).toBe(true);
+  });
+
+  it('busca em todos os canais, sem acento e sem maiúscula, mais recentes primeiro', async () => {
+    const { rede, ana, bia, g } = await dupla();
+    await ana.publicar(g, 'canal.criar', { id: 'avisos', nome: 'avisos' });
+    await ana.enviarMensagem(g, 'geral', 'Reunião amanhã');
+    await ana.enviarMensagem(g, 'avisos', `a reuniao com ${marcarMencao(bia.eu)} mudou`);
+    await ana.enviarMensagem(g, 'geral', 'outra coisa');
+    await rede.ocioso();
+
+    expect(bia.buscarMensagens(g, 'REUNIÃO').map((m) => m.canal)).toEqual(['avisos', 'geral']);
+    expect(bia.buscarMensagens(g, '@bia').length).toBe(1); // menção vira @apelido na busca
+    expect(bia.buscarMensagens(g, ' ')).toEqual([]);
+  });
+
+  it('o dono renomeia, reordena e apaga canais; os outros não', async () => {
+    const { rede, ana, bia, g } = await dupla();
+    await ana.publicar(g, 'canal.criar', { id: 'b', nome: 'b' });
+    await ana.publicar(g, 'canal.criar', { id: 'c', nome: 'c' });
+    await ana.moverCanal(g, 'c', -1);
+    await ana.renomearCanal(g, 'b', 'bate-papo');
+    await rede.ocioso();
+
+    const textos = () => canaisVisiveis(bia.grupo(g).estado, 'texto').map((c) => c.nome);
+    expect(textos()).toEqual(['geral', 'c', 'bate-papo']);
+    expect(() => bia.renomearCanal(g, 'b', 'x')).toThrow('Só o dono');
+    expect(() => bia.moverCanal(g, 'b', -1)).toThrow('Só o dono');
+
+    await ana.apagarCanal(g, 'c');
+    await rede.ocioso();
+    expect(textos()).toEqual(['geral', 'bate-papo']);
+  });
+
+  it('fixar: só admins; aparece para todos', async () => {
+    const { rede, ana, bia, g } = await dupla();
+    const m = await bia.enviarMensagem(g, 'geral', 'importante');
+    await rede.ocioso();
+    expect(() => bia.fixarMensagem(g, m.id)).toThrow('Só admins');
+    await ana.fixarMensagem(g, m.id);
+    await rede.ocioso();
+    expect(bia.grupo(g).estado.msgPorId.get(m.id).fixada).toBe(true);
+  });
+
+  it('foto de perfil: vai para os grupos e os outros baixam pelo hash', async () => {
+    const { rede, ana, bia, g } = await dupla();
+    const foto = new Blob([new Uint8Array(500).fill(7)], { type: 'image/webp' });
+    await bia.definirFoto(foto);
+    await rede.ocioso();
+
+    const meta = ana.grupo(g).estado.membros.get(bia.eu).foto;
+    expect(meta).toMatchObject({ mime: 'image/webp', tamanho: 500 });
+    const baixada = await ana.obterArquivo(g, { ...meta, nome: 'foto' });
+    expect(baixada.size).toBe(500);
+
+    await expect(bia.definirFoto(new Blob(['<svg/>'], { type: 'image/svg+xml' }))).rejects.toThrow('Formato');
+    await bia.definirFoto(null);
+    await rede.ocioso();
+    expect(ana.grupo(g).estado.membros.get(bia.eu).foto).toBeNull();
+    expect(bia.grupo(g).estado.membros.get(bia.eu).nome).toBe('Bia'); // o apelido continua
+  });
+});
+
+describe('App: moderação de voz', () => {
+  it('admin silencia na voz (vale para todos, pelo log) e libera; membro comum não pode', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma');
+    const bia = await pessoa(rede, 'Bia');
+    await entrarAceito(rede, ana, bia, g);
+
+    await ana.silenciarVoz(g, bia.eu);
+    await rede.ocioso();
+    expect(bia.silenciadoNaVoz(g, bia.eu)).toBe(true);
+    expect(ana.silenciadoNaVoz(g, bia.eu)).toBe(true);
+    await expect(bia.silenciarVoz(g, ana.eu)).rejects.toThrow('permissão');
+
+    await ana.silenciarVoz(g, bia.eu, false);
+    await rede.ocioso();
+    expect(bia.silenciadoNaVoz(g, bia.eu)).toBe(false);
+  });
+
+  it('tirar da voz: quem foi tirado sai do canal e é avisado; outro canal ou membro comum não', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma');
+    const bia = await pessoa(rede, 'Bia');
+    await entrarAceito(rede, ana, bia, g);
+    bia.voz.atual = { grupo: g, canal: 'voz' };
+    bia.voz.sair = vi.fn(async () => (bia.voz.atual = null));
+    const avisos = [];
+    bia.addEventListener('expulsoVoz', (ev) => avisos.push(ev.detail));
+
+    ana.expulsarVoz(g, bia.eu, 'outro');
+    expect(bia.voz.sair).not.toHaveBeenCalled();
+    expect(() => bia.expulsarVoz(g, ana.eu, 'voz')).toThrow('permissão');
+
+    ana.expulsarVoz(g, bia.eu, 'voz');
+    expect(bia.voz.sair).toHaveBeenCalled();
+    expect(avisos).toEqual([{ grupo: g, canal: 'voz', por: 'Ana' }]);
   });
 });

@@ -3,11 +3,14 @@
 // Clique destaca um quadro; duplo clique abre em tela cheia.
 import { computed, ref, watch } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
-import { corDe, iniciais, nomeNoGrupo } from '../util.js';
+import { abrirMenuVoz } from '../estado-ui.js';
+import { nomeNoGrupo } from '../util.js';
+import Avatar from '../comum/Avatar.vue';
 import VideoStream from '../comum/VideoStream.vue';
 
 const { app, falando } = usarApp();
 const foco = ref(null);
+const grupoVoz = doApp(() => app.voz.atual?.grupo ?? null);
 
 const quadros = doApp(() => {
   const voz = app.voz.atual;
@@ -30,8 +33,9 @@ const quadros = doApp(() => {
       espelho: !!cam && p.chave === 'eu',
       falante: p.chave,
       autor: p.autor,
+      eu: p.chave === 'eu',
       texto: rotulo(p.chave),
-      status: p.surdo ? '🔕' : p.semMic ? '👂' : p.mudo ? '🔇' : '',
+      status: p.silenciado ? '🚫' : p.surdo ? '🔕' : p.semMic ? '👂' : p.mudo ? '🔇' : p.mutadoPorMim ? '🔈' : '',
     };
   });
   return [...telas, ...pessoas];
@@ -45,6 +49,8 @@ watch(quadros, (q) => {
 const comFoco = computed(() => !!foco.value);
 const alternarFoco = (id) => (foco.value = foco.value === id ? null : id);
 const telaCheia = (ev) => ev.currentTarget.requestFullscreen?.();
+// Botão direito (ou toque longo): volume e opções de quem está no quadro.
+const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app.voz.atual?.canal, q.autor);
 </script>
 
 <template>
@@ -58,19 +64,13 @@ const telaCheia = (ev) => ev.currentTarget.requestFullscreen?.();
       :key="q.id"
       class="relative grid aspect-video cursor-pointer place-items-center overflow-hidden rounded-lg bg-fundo-0"
       :class="[foco === q.id && 'col-span-full', q.falante && falando.has(q.falante) && 'outline-3 -outline-offset-3 outline-sucesso']"
-      title="Clique para destacar; duplo clique para tela cheia"
+      :title="q.autor && !q.eu ? 'Clique para destacar; duplo clique para tela cheia; botão direito para volume e opções' : 'Clique para destacar; duplo clique para tela cheia'"
       @click="alternarFoco(q.id)"
+      @contextmenu.prevent="menu($event, q)"
       @dblclick="telaCheia"
     >
       <VideoStream v-if="q.stream" :stream="q.stream" :espelho="q.espelho" />
-      <div
-        v-else
-        class="grid size-18 place-items-center rounded-full text-2xl font-semibold text-white transition-shadow"
-        :class="q.falante && falando.has(q.falante) && 'shadow-[0_0_0_3px_var(--color-fundo-0),0_0_0_6px_var(--color-sucesso)]'"
-        :style="{ background: corDe(q.autor) }"
-      >
-        {{ iniciais(q.texto) }}
-      </div>
+      <Avatar v-else :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="size-18 text-2xl" />
       <div class="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded bg-black/65 px-2 py-0.5 text-[13px]">
         <span v-if="q.status" class="mr-1">{{ q.status }}</span>{{ q.texto }}
       </div>

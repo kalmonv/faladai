@@ -41,6 +41,30 @@ export function selecionar(grupo, canal = null) {
 /** Mensagem com as ações abertas por toque (sem mouse não há hover). */
 export const msgAtiva = shallowRef(null);
 
+/**
+ * Mensagem para onde a lista deve rolar (e piscar): definida pela busca, pelas fixadas e pelas citações.
+ * A lista de mensagens limpa depois de chegar lá.
+ */
+export const alvoMensagem = shallowRef(null);
+
+export function irParaMensagem(grupo, canal, id) {
+  if (nav.grupo !== grupo || nav.canal !== canal) selecionar(grupo, canal);
+  alvoMensagem.value = id;
+}
+
+/** A pessoa está olhando para o app? (aba visível e janela com foco) — decide notificações e leitura. */
+export const janela = reactive({ visivel: true, foco: true });
+if (globalThis.document?.addEventListener && globalThis.window?.addEventListener) {
+  const atualizar = () => {
+    janela.visivel = document.visibilityState !== 'hidden';
+    janela.foco = document.hasFocus?.() ?? true;
+  };
+  atualizar();
+  document.addEventListener('visibilitychange', atualizar);
+  window.addEventListener('focus', atualizar);
+  window.addEventListener('blur', atualizar);
+}
+
 /** Composição de mensagem: id da mensagem sendo respondida e o campo de texto (para dar foco). */
 export const composicao = reactive({ respondendo: null });
 export const campoMensagem = shallowRef(null);
@@ -72,6 +96,13 @@ export const seletorEmoji = shallowRef(null);
 
 export function abrirSeletorEmoji(ancora, aoEscolher) {
   seletorEmoji.value = { rect: ancora.getBoundingClientRect(), aoEscolher };
+}
+
+/** Menu de uma pessoa na voz (volume, silenciar para mim, moderação): { grupo, canal, autor, x, y }. */
+export const menuVoz = shallowRef(null);
+
+export function abrirMenuVoz(ev, grupo, canal, autor) {
+  menuVoz.value = { grupo, canal, autor, x: ev.clientX, y: ev.clientY };
 }
 
 /** Segue um link #convite= (quando já há identidade). */

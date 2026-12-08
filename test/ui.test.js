@@ -89,7 +89,7 @@ describe('interface (fumaça)', () => {
     await app.criarIdentidade('Ana');
     const id = await app.criarGrupo('Turma');
     const canal = canaisVisiveis(app.grupo(id).estado, 'texto')[0].id;
-    await app.enviarMensagem(id, canal, 'olá, mundo');
+    await app.enviarMensagem(id, canal, 'olá, **mundo** `código` https://exemplo.com <@' + app.eu + '>');
     const m = app.grupo(id).estado.mensagens.get(canal)[0];
     await app.alternarReacao(id, m.id, '👍');
     await app.enviarMensagem(id, canal, 'respondendo', {
@@ -98,7 +98,26 @@ describe('interface (fumaça)', () => {
     });
     ui.estado.selecionar(id, canal);
     const html = await render(app);
-    for (const t of ['Turma', 'olá, mundo', 'respondendo', '👍', 'nota.txt', 'Copiar convite', 'ONLINE', 'Aprovar novos membros']) {
+    await app.fixarMensagem(id, m.id);
+    const html2 = await render(app);
+    expect(html2).toContain('<strong class="font-bold">mundo</strong>');
+    expect(html2).toContain('href="https://exemplo.com"');
+    expect(html2).toContain('@Ana');
+    expect(html2).toContain('📌');
+    for (const t of ['Turma', 'olá, ', 'respondendo', '👍', 'nota.txt', 'Copiar convite', 'ONLINE', 'Aprovar novos membros', 'Disponível']) {
+      expect(html).toContain(t);
+    }
+  });
+
+  it('menu de uma pessoa na voz: volume, silenciar para mim e moderação (para o dono)', async () => {
+    const app = await novoApp();
+    await app.criarIdentidade('Ana');
+    const id = await app.criarGrupo('Turma');
+    ui.estado.selecionar(id);
+    ui.estado.menuVoz.value = { grupo: id, canal: 'voz', autor: 'B'.repeat(43), x: 10, y: 10 };
+    const html = await render(app);
+    ui.estado.menuVoz.value = null;
+    for (const t of ['Volume (só para você)', '100%', 'Silenciar para mim', 'MODERAÇÃO', 'Silenciar para todos', 'Desconectar da voz']) {
       expect(html).toContain(t);
     }
   });
@@ -109,6 +128,7 @@ describe('interface (fumaça)', () => {
     await app.criarGrupo('Turma');
     for (const [secao, texto] of [
       ['perfil', 'Sua identidade'],
+      ['notificacoes', 'Quando avisar'],
       ['backup', 'Backup completo (arquivo)'],
       ['voz', 'Supressão de ruído'],
       ['conexao', 'Trackers'],

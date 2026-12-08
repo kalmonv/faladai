@@ -33,12 +33,28 @@ class AudioContextFalso {
   createAnalyser() {
     return { fftSize: 0, getFloatTimeDomainData() {} };
   }
-  createMediaStreamSource() {
-    return { connect() {} };
+  createMediaStreamSource(stream) {
+    return { stream, connect: vi.fn(), disconnect: vi.fn() };
+  }
+  createGain() {
+    return { gain: { value: 1 }, connect: vi.fn() };
+  }
+  createMediaStreamDestination() {
+    return { stream: { destino: true } };
   }
   close() {
     return Promise.resolve();
   }
+}
+
+class AudioFalso {
+  muted = false;
+  volume = 1;
+  srcObject = null;
+  play() {
+    return Promise.resolve();
+  }
+  pause() {}
 }
 
 /** Sala falsa: um outro participante ('p1') já está no canal. */
@@ -51,6 +67,9 @@ class SalaFalsa extends EventTarget {
   }
   participantesVoz() {
     return [{ peerId: 'p1', autor: 'ANA', camera: false, tela: false, semMic: false }];
+  }
+  autorDe(peerId) {
+    return peerId === 'p1' ? 'ANA' : null;
   }
   streams = [];
   sessoes = [];
@@ -78,6 +97,7 @@ beforeEach(() => {
   getUserMedia = vi.fn();
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia }, userAgent: 'desktop' });
   vi.stubGlobal('AudioContext', AudioContextFalso);
+  vi.stubGlobal('Audio', AudioFalso);
   vi.stubGlobal('localStorage', armazenamentoFalso());
   sala = new SalaFalsa();
   config = configFalsa();
@@ -387,5 +407,155 @@ describe('Voz: dispositivos', () => {
     getUserMedia.mockResolvedValue(streamFalso());
     await voz.entrar('g', 'sala');
     expect(opcoesAudio().deviceId).toBeUndefined();
+  });
+});
+
+describe('Voz: volume por pessoa e silenciar para mim', () => {
+  async function comAna() {
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'audio' } });
+    return voz.recebidos.get('p1|audio');
+  }
+
+  it('até 100% usa o volume do elemento; acima disso passa por um ganho, e volta ao normal', async () => {
+    const r = await comAna();
+    expect(r.autor).toBe('ANA');
+    await voz.definirVolume('ANA', 0.5);
+    expect(r.audio.volume).toBe(0.5);
+    expect(config.get('volumes')).toEqual({ ANA: 0.5 });
+
+    await voz.definirVolume('ANA', 1.8);
+    expect(r.reforco.ganho.gain.value).toBe(1.8);
+    expect(r.audio.srcObject).toEqual({ destino: true });
+    expect(r.audio.volume).toBe(1);
+
+    await voz.definirVolume('ANA', 1);
+    expect(r.reforco).toBeNull();
+    expect(r.audio.srcObject).toBe(r.stream);
+    expect(config.get('volumes')).toEqual({}); // 100% não fica salvo
+  });
+
+  it('volume salvo vale para quem chega depois; limites 0 e 200%', async () => {
+    await voz.definirVolume('ANA', 9);
+    expect(voz.volumeDe('ANA')).toBe(2);
+    await voz.definirVolume('ANA', 0.3);
+    const r = await comAna();
+    expect(r.audio.volume).toBe(0.3);
+  });
+
+  it('silenciar para mim cala o microfone dela (não a tela) e apaga o anel', async () => {
+    const r = await comAna();
+    voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'tela' } });
+    await voz.alternarMutadoPorMim('ANA');
+    expect(r.audio.muted).toBe(true);
+    expect(voz.recebidos.get('p1|tela').audio.muted).toBe(false);
+
+    voz.medidores.set('p1', { getFloatTimeDomainData: (b) => b.fill(0.2) });
+    voz.atualizarFala(1000);
+    expect(voz.falando.has('p1')).toBe(false);
+
+    await voz.alternarMutadoPorMim('ANA');
+    expect(r.audio.muted).toBe(false);
+  });
+
+  it('ensurdecer cala todos; voltar a ouvir mantém quem eu silenciei', async () => {
+    const r = await comAna();
+    await voz.alternarMutadoPorMim('ANA');
+    voz.alternarSurdo();
+    voz.alternarSurdo();
+    expect(r.audio.muted).toBe(true);
+  });
+});
+
+describe('Voz: apertar para falar e sensibilidade', () => {
+  const medidor = (nivel = 0) => ({ nivel, getFloatTimeDomainData(buf) { buf.fill(this.nivel); } });
+  const enviando = () => sala.streams.at(-1).track.enabled;
+
+  it('apertar para falar: só transmite com a tecla apertada, e um instante depois de soltar', async () => {
+    vi.useFakeTimers();
+    try {
+      config.valores.modoMic = 'ptt';
+      getUserMedia.mockResolvedValue(streamFalso());
+      await voz.entrar('g', 'sala');
+      expect(enviando()).toBe(false);
+      voz.apertarPtt(true);
+      expect(enviando()).toBe(true);
+      voz.apertarPtt(false);
+      expect(enviando()).toBe(true); // ainda não: não corta a última sílaba
+      vi.advanceTimersByTime(250);
+      expect(enviando()).toBe(false);
+      voz.apertarPtt(true);
+      voz.alternarMudo(); // mudo vence a tecla
+      expect(enviando()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('no apertar para falar, meu anel só acende com a tecla apertada', async () => {
+    config.valores.modoMic = 'ptt';
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    voz.medidores.set('eu', medidor(0.2));
+    voz.atualizarFala(1000);
+    expect(voz.falando.has('eu')).toBe(false);
+    voz.apertarPtt(true);
+    voz.atualizarFala(1060);
+    expect(voz.falando.has('eu')).toBe(true);
+  });
+
+  it('sensibilidade manual: transmite só acima do limiar (e segura um instante); automática transmite sempre', async () => {
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(enviando()).toBe(true); // automática
+    await voz.definirLimiar(-30); // ≈ 0.0316 RMS
+    expect(config.get('limiarMic')).toBe(-30);
+    expect(enviando()).toBe(false);
+
+    const eu = medidor(0.02); // abaixo de -30 dB
+    voz.medidores.set('eu', eu);
+    voz.atualizarFala(1000);
+    expect(enviando()).toBe(false);
+    eu.nivel = 0.1;
+    voz.atualizarFala(1060);
+    expect(enviando()).toBe(true);
+    eu.nivel = 0;
+    voz.atualizarFala(1200);
+    expect(enviando()).toBe(true);
+    voz.atualizarFala(1500);
+    expect(enviando()).toBe(false);
+
+    await voz.definirLimiar(null);
+    expect(enviando()).toBe(true);
+  });
+});
+
+describe('Voz: silenciado por um admin', () => {
+  it('não transmite nem consegue se desmutar; quando liberam, volta como estava', async () => {
+    let silenciado = true;
+    voz = new Voz({ ...app(), eu: 'EU', silenciadoNaVoz: (g, pub) => pub === 'EU' && silenciado });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(voz.silenciado).toBe(true);
+    expect(sala.streams.at(-1).track.enabled).toBe(false);
+    voz.alternarMudo(); // mutar pode
+    expect(voz.mudo).toBe(true);
+    voz.alternarMudo(); // desmutar não
+    expect(voz.mudo).toBe(true);
+
+    silenciado = false;
+    voz.atualizar();
+    voz.alternarMudo();
+    expect(voz.mudo).toBe(false);
+    expect(sala.streams.at(-1).track.enabled).toBe(true);
+  });
+
+  it('o áudio de quem foi silenciado não toca aqui', async () => {
+    voz = new Voz({ ...app(), eu: 'EU', silenciadoNaVoz: (g, pub) => pub === 'ANA' });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'audio' } });
+    expect(voz.recebidos.get('p1|audio').audio.muted).toBe(true);
   });
 });

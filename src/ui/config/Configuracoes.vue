@@ -5,12 +5,14 @@ import { onBeforeUnmount, ref, watch } from 'vue';
 import { configuracoes, dialogo } from '../estado-ui.js';
 import SecaoPerfil from './SecaoPerfil.vue';
 import SecaoBackup from './SecaoBackup.vue';
+import SecaoNotificacoes from './SecaoNotificacoes.vue';
 import SecaoVoz from './SecaoVoz.vue';
 import SecaoConexao from './SecaoConexao.vue';
 import SecaoArmazenamento from './SecaoArmazenamento.vue';
 
 const SECOES = [
   { id: 'perfil', titulo: 'Perfil e identidade', icone: '👤', comp: SecaoPerfil },
+  { id: 'notificacoes', titulo: 'Notificações', icone: '🔔', comp: SecaoNotificacoes },
   { id: 'backup', titulo: 'Backup', icone: '🗂', comp: SecaoBackup },
   { id: 'voz', titulo: 'Voz e vídeo', icone: '🎙', comp: SecaoVoz },
   { id: 'conexao', titulo: 'Conexão', icone: '🌐', comp: SecaoConexao },

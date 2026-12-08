@@ -59,6 +59,15 @@ Cada `?perfil=` tem identidade e banco próprios:
   imagens/áudio/vídeo até 25 MB baixam sozinhos.
 - **Voz**: canais `tipo: 'voz'`. Quem está em cada canal é presença efêmera da sala (fora do log); cada participante
   envia o microfone para os demais (`sendMedia`) — `src/app/voz.js`.
+  - *Volume por pessoa* (0–200%) e *silenciar para mim*: clique no nome da pessoa no canal de voz (ou botão
+    direito no quadro dela no palco). Fica só no aparelho, pela chave pública. Até 100% usa o volume do `<audio>`;
+    acima disso o áudio passa por um `GainNode`.
+  - *Apertar para falar* (tecla configurável; no celular, botão "Segure para falar" no painel de voz) e
+    *sensibilidade* manual (limiar em dB com medidor ao vivo). As duas cortam só as cópias enviadas: o microfone
+    local continua medindo — `src/ui/teclasVoz.js`, `src/ui/config/ModoMic.vue`, `SensibilidadeMic.vue`.
+  - *Moderação*: admins silenciam alguém na voz (`voz.silenciar`, no log: vale até ser desfeito; o áudio dele
+    deixa de tocar para todos e o app dele não transmite) e tiram alguém do canal (`{ t: 'voz-expulsar' }`, fora
+    do log: o alvo sai e os outros apagam a presença dele, mas ele pode voltar).
 - **Vídeo e tela**: dentro de um canal de voz, câmera (640×360, 24 fps) e tela (até 15 fps, com som da aba quando
   o navegador permite) viram sessões `sendMedia` separadas, com `meta.tipo` = `camera` | `tela`. A presença anuncia
   o que cada um tem ligado. Em malha, cada vídeo é enviado uma vez por participante: pense em ~4 pessoas com câmera.
@@ -68,15 +77,37 @@ Cada `?perfil=` tem identidade e banco próprios:
   desligado, ou se o RNNoise não puder rodar, usa a do navegador. O `.wasm` (~115 KB gzip) só é baixado na primeira
   vez que é usado — `src/app/supressor.js`.
 
+- **Conversa**:
+  - *Não lidas*: guardadas só no aparelho (`lidas` na config: o hlc da última mensagem lida por canal).
+    Bolinha no grupo e no canal, número vermelho para menções, linha "NOVAS" ao abrir o canal, contador no título
+    da aba e no ícone do app instalado. Mensagens de antes de entrar no grupo contam como lidas.
+  - *Menções*: no texto vão como `<@chave pública>` (o apelido muda e não é único) e aparecem como `@apelido`;
+    o compositor sugere membros ao digitar `@`. Menção ou resposta a uma mensagem sua destacam a mensagem —
+    `src/core/mencoes.js`.
+  - *Formatação*: `**negrito**`, `*itálico*`, `~~riscado~~`, `||spoiler||`, `` `código` ``, blocos ```` ``` ````
+    e links. O texto vira uma árvore de nós desenhada pelo Vue, nunca HTML — `src/ui/formatacao.js`.
+  - *Notificações* (`src/ui/notificacoes.js`): som e notificação do sistema para mensagens de canais que você não
+    está vendo; todas, só menções ou nenhuma; grupos silenciados (🔔 ao lado do nome do grupo). Só com o app
+    aberto (mesmo minimizado): sem servidor não há push.
+  - *Status* (clique no seu nome no rodapé): disponível, ausente ou não perturbe (sem notificações). Vai na
+    presença da sala, fora do log, como o "digitando…" (`{ t: 'status' }`, `{ t: 'digitando' }` em `src/net/sala.js`).
+  - *Foto de perfil*: recortada e reduzida para 128×128 no aparelho; vai em `perfil.definir` só como hash e é
+    baixada como um anexo. Só WebP/PNG/JPEG até 256 KB.
+  - *Canais*: o dono renomeia, reordena (`canal.ordenar`) e apaga canais pelos botões ao passar o mouse.
+  - *Fixar* (admins, `msg.fixar`/`msg.desfixar`) com o painel 📌 do canal, e *busca* 🔍 em todos os canais do
+    grupo, feita no aparelho (o histórico inteiro já está aqui).
+
 - **Configurações** (⚙ no rodapé) — `src/ui/config/`, salvas por perfil no IndexedDB (`src/app/config.js`):
-  - *Perfil e identidade*: apelido, chave pública, proteção dos dados (`navigator.storage.persist()`).
+  - *Perfil e identidade*: foto, apelido, chave pública, proteção dos dados (`navigator.storage.persist()`).
+  - *Notificações*: quando avisar, som, notificações do sistema e grupos silenciados.
   - *Backup*: **backup completo** em arquivo `.faladai` (identidade, log inteiro dos grupos escolhidos e,
     opcionalmente, os anexos; formato binário cifrado por partes com PBKDF2 + AES-GCM, `src/core/backupCompleto.js`),
     **código da identidade** (texto curto só com a chave e os convites) e **restauração** dos dois. Importar só
     acrescenta: entradas passam pela mesma validação da sincronização e anexos são conferidos pelo hash.
     Ao trocar de identidade, cada grupo só aceita novas mensagens depois que um membro aceito mandar o resumo
     (para não repetir `seq`); sem ninguém online, há um "Liberar mesmo assim".
-  - *Voz e vídeo*: RNNoise, microfone/alto-falante/câmera, teste de microfone.
+  - *Voz e vídeo*: RNNoise, microfone/alto-falante/câmera, modo de entrada (detecção de voz ou apertar para
+    falar) e sensibilidade do microfone com medidor.
   - *Conexão*: trackers extras (somados aos padrão), servidores STUN/TURN com teste, "esconder meu IP"
     (só TURN) e diagnóstico por peer (latência, conexão direta ou via TURN).
   - *Armazenamento*: espaço usado, limpar anexos baixados (nunca os enviados), download automático.
@@ -95,4 +126,10 @@ da rede é preciso HTTPS (ex.: `npm run build` + hospedar em HTTPS, ou um túnel
   mas ainda vê no tracker os IPs de quem está na sala. Trocar o segredo do grupo resolveria isso (não implementado).
 - A prova de identidade lê as fingerprints DTLS de um campo interno do peerlink (`_pc`); se ele mudar, a prova
   continua valendo, mas deixa de ser amarrada à conexão.
+- "Apertar para falar" pelo teclado só funciona com a aba do faladai em foco (o navegador não entrega teclas de
+  outras janelas).
+- Volume acima de 100% passa pelo WebAudio; em alguns navegadores o cancelamento de eco pode não cobrir esse
+  áudio (use fone). No iPhone, o volume abaixo de 100% pode ser ignorado (o Safari não deixa mudar `audio.volume`).
+- Silenciar e tirar da voz são respeitados por apps honestos: um app modificado pode continuar enviando áudio,
+  mas os outros não o tocam (silenciado) ou o tiram da lista (tirado da voz, até ele se anunciar de novo).
 - Estado é reconstruído inteiro a cada mudança (otimizar com snapshots quando o log crescer).

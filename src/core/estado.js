@@ -11,6 +11,9 @@ export const MAX_ANEXOS = 10;
 export const MAX_ARQUIVO = 100 * 1024 * 1024; // 100 MiB por arquivo
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
 const TIPOS_CANAL = ['texto', 'voz'];
+const MIMES_FOTO = ['image/webp', 'image/png', 'image/jpeg'];
+export const MAX_FOTO = 256 * 1024; // foto de perfil (já reduzida no aparelho de quem envia)
+const MAX_CANAIS_ORDEM = 200;
 export const MAX_REACOES_DISTINTAS = 20;
 
 /** Um emoji (inclui sequências com modificadores/ZWJ, como 👍🏽 ou 👨‍👩‍👧). */
@@ -19,6 +22,14 @@ export const emojiValido = (s) =>
 
 const nomeValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_NOME;
 const textoValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_TEXTO;
+
+/** Foto de perfil: só metadados, como um anexo. null/ausente = sem foto. */
+function fotoValida(f) {
+  if (f === undefined || f === null) return null;
+  if (!f || typeof f !== 'object' || !HASH_RE.test(f.hash ?? '')) return false;
+  if (!MIMES_FOTO.includes(f.mime) || !Number.isInteger(f.tamanho) || f.tamanho <= 0 || f.tamanho > MAX_FOTO) return false;
+  return { hash: f.hash, mime: f.mime, tamanho: f.tamanho };
+}
 
 /** Anexo = só metadados; o conteúdo é buscado pelo hash (SHA-256) fora do log. */
 function anexosValidos(lista) {
@@ -45,10 +56,10 @@ export function estadoVazio(grupoId) {
     dono: null,
     aprovacao: false, // true = quem entra precisa ser aceito por um admin
     abertoDesde: '', // hlc a partir do qual o grupo voltou a ser aberto
-    canais: new Map(), // id -> { id, nome, tipo: 'texto'|'voz', apagado }
+    canais: new Map(), // id -> { id, nome, tipo: 'texto'|'voz', apagado, ordem }
     mensagens: new Map(), // canalId -> [mensagem]
     msgPorId: new Map(),
-    // pub -> { pub, nome, status: null|'pendente'|'aceito'|'banido', cargo: 'dono'|'admin'|'membro', janelas, pedidoEm }
+    // pub -> { pub, nome, foto, status: null|'pendente'|'aceito'|'banido', cargo: 'dono'|'admin'|'membro', janelas, pedidoEm, silenciadoVoz }
     // janelas: [{ de: hlc, ate: seq }] — entradas do autor só valem se hlc >= de e seq <= ate em alguma janela.
     membros: new Map(),
     total: 0,
@@ -68,7 +79,7 @@ const CARGOS = ['admin', 'membro'];
 function membro(s, pub) {
   let m = s.membros.get(pub);
   if (!m) {
-    m = { pub, nome: null, status: null, cargo: pub === s.dono ? 'dono' : 'membro', pedidoEm: null, janelas: s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }] };
+    m = { pub, nome: null, foto: null, status: null, cargo: pub === s.dono ? 'dono' : 'membro', pedidoEm: null, silenciadoVoz: false, janelas: s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }] };
     s.membros.set(pub, m);
   }
   return m;
@@ -192,16 +203,20 @@ const regras = {
     s.nome = e.dados.nome;
   },
 
+  // O perfil vai inteiro em cada entrada: sem `foto` = sem foto.
   'perfil.definir'(s, e) {
-    if (!nomeValido(e.dados.nome)) return false;
-    s.membros.get(e.autor).nome = e.dados.nome;
+    const foto = fotoValida(e.dados.foto);
+    if (!nomeValido(e.dados.nome) || foto === false) return false;
+    const m = s.membros.get(e.autor);
+    m.nome = e.dados.nome;
+    m.foto = foto;
   },
 
   'canal.criar'(s, e) {
     const { id, nome, tipo = 'texto' } = e.dados;
     if (e.autor !== s.dono || !CANAL_ID_RE.test(id ?? '') || s.canais.has(id) || !nomeValido(nome)) return false;
     if (!TIPOS_CANAL.includes(tipo)) return false;
-    s.canais.set(id, { id, nome, tipo, apagado: false });
+    s.canais.set(id, { id, nome, tipo, apagado: false, ordem: null });
     s.mensagens.set(id, []);
   },
 
@@ -209,6 +224,15 @@ const regras = {
     const canal = s.canais.get(e.dados.id);
     if (e.autor !== s.dono || !canal || canal.apagado || !nomeValido(e.dados.nome)) return false;
     canal.nome = e.dados.nome;
+  },
+
+  /** Nova ordem dos canais: os listados vêm primeiro, nessa ordem; os outros depois, na ordem de criação. */
+  'canal.ordenar'(s, e) {
+    const { ids } = e.dados;
+    if (e.autor !== s.dono || !Array.isArray(ids) || !ids.length || ids.length > MAX_CANAIS_ORDEM) return false;
+    if (new Set(ids).size !== ids.length || !ids.every((id) => s.canais.has(id))) return false;
+    for (const c of s.canais.values()) c.ordem = null;
+    ids.forEach((id, i) => (s.canais.get(id).ordem = i));
   },
 
   'canal.apagar'(s, e) {
@@ -230,7 +254,7 @@ const regras = {
       id: e.id, autor: e.autor, canal, texto, anexos, hlc: e.hlc,
       respondeA: citada && citada.canal === canal ? citada.id : null,
       reacoes: new Map(), // emoji -> Set(chave pública)
-      editado: false, apagado: false,
+      editado: false, apagado: false, fixada: false,
     };
     s.mensagens.get(canal).push(m);
     s.msgPorId.set(m.id, m);
@@ -250,6 +274,31 @@ const regras = {
     m.texto = null; // "lápide": o conteúdo some da exibição
     m.anexos = [];
     m.reacoes.clear();
+    m.fixada = false;
+  },
+
+  // Fixar: admins (e o dono). A mensagem aparece na lista de fixadas do canal.
+  'msg.fixar'(s, e) {
+    const m = s.msgPorId.get(e.dados.alvo);
+    if (!m || m.apagado || m.fixada || !ehAdmin(s, e.autor)) return false;
+    m.fixada = true;
+    m.fixadaEm = e.hlc;
+  },
+
+  'msg.desfixar'(s, e) {
+    const m = s.msgPorId.get(e.dados.alvo);
+    if (!m || !m.fixada || !ehAdmin(s, e.autor)) return false;
+    m.fixada = false;
+  },
+
+  // Silenciar na voz (moderação): vale até ser desfeito. Quem recebe o áudio deixa de tocá-lo,
+  // e o app de quem foi silenciado não envia o microfone.
+  'voz.silenciar'(s, e) {
+    const { chave: alvo, silenciado } = e.dados;
+    if (!podeModerar(s, e.autor, alvo) || typeof silenciado !== 'boolean') return false;
+    const m = membro(s, alvo);
+    if (m.silenciadoVoz === silenciado) return false;
+    m.silenciadoVoz = silenciado;
   },
 
   'reacao.add'(s, e) {
@@ -317,8 +366,15 @@ export function membrosPorStatus(s) {
   return out;
 }
 
+/** Canais não apagados, na ordem definida pelo dono (canal.ordenar) e depois na de criação. */
 export function canaisVisiveis(s, tipo = null) {
-  return [...s.canais.values()].filter((c) => !c.apagado && (!tipo || c.tipo === tipo));
+  const lista = [...s.canais.values()].filter((c) => !c.apagado && (!tipo || c.tipo === tipo));
+  return lista.sort((a, b) => (a.ordem ?? Infinity) - (b.ordem ?? Infinity) || 0);
+}
+
+/** Mensagens fixadas de um canal, da fixada mais recentemente para a mais antiga. */
+export function fixadas(s, canal) {
+  return (s.mensagens.get(canal) ?? []).filter((m) => m.fixada).sort((a, b) => (a.fixadaEm < b.fixadaEm ? 1 : -1));
 }
 
 export function nomeDe(s, pub) {

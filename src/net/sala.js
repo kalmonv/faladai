@@ -8,9 +8,12 @@
 //   (O peerlink já garante, com o `secret`, que só quem tem o convite conecta e que não há intermediário.)
 //
 // Depois da prova (o que cada um recebe depende de core/acesso.js):
-//   { t: 'ola', voz, camera, tela, semMic, mudo, surdo } — meu estado de voz (presença)
+//   { t: 'ola', voz, camera, tela, semMic, mudo, surdo, status } — minha presença: voz e status
+//   { t: 'status', s }            — mudei de status ('online' | 'ausente' | 'ocupado')
+//   { t: 'digitando', canal }     — estou digitando neste canal (vale por alguns segundos)
 //   { t: 'voz', canal, camera, tela, semMic, mudo, surdo } — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei
 //                                                    câmera ou tela, mutei/ensurdeci; semMic = estou só ouvindo
+//   { t: 'voz-expulsar', alvo, canal } — um admin tirou alguém do canal de voz (vale se o.podeModerar(autor, alvo))
 //   { t: 'resumo', r }            — o que tenho do log (ver core/sync.js)
 //   { t: 'entradas', e: [...] }   — entradas do log
 //   { t: 'pedir-arquivo', hash }  — pede um anexo; resposta { ok } e, se ok, o arquivo chega via sendFile
@@ -29,6 +32,10 @@ import { RTC_CONFIG } from './ice.js';
 const INTERVALO_RESSINC_MS = 30_000;
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/; // também o formato de uma chave pública Ed25519
 const ABERTO = { completo: true, banido: false, restringir: false };
+export const STATUS = ['online', 'ausente', 'ocupado'];
+const CANAL_RE = /^[a-z0-9-]{1,32}$/;
+export const DIGITANDO_MS = 6000; // quanto vale um aviso de "digitando" (quem digita reenvia a cada ~3 s)
+const statusValido = (v) => (STATUS.includes(v) ? v : 'online');
 
 /** Fingerprints DTLS das duas pontas (do SDP do RTCPeerConnection interno do peerlink; '' se indisponível). */
 function fingerprints(peer) {
@@ -79,14 +86,18 @@ export class Sala extends EventTarget {
    * @param {(autor: string) => Promise<object[]>} o.obterEntradas  entradas que este autor pode ver
    * @param {(lista: object[]) => Promise<void>} o.receber
    * @param {(hash: string) => Promise<{blob: Blob, mime: string}|null>} o.obterArquivo
+   * @param {(ator: string, alvo: string) => boolean} [o.podeModerar]  quem pode tirar quem da voz
    */
   constructor(o) {
     super();
     Object.assign(this, o);
     this.politica ??= () => ABERTO;
+    this.podeModerar ??= () => false;
     this.auth = new Map(); // peerId -> { nonce, autor (null até provar), completo }
     this.presenca = new Map(); // peerId -> { autor, voz, camera, tela, semMic, mudo, surdo }
     this.minhaVoz = { canal: null, camera: false, tela: false, semMic: false, mudo: false, surdo: false };
+    this.status = statusValido(o.status);
+    this.digitando = new Map(); // peerId -> { autor, canal, ate (ms), timer }
     this.downloads = new Map(); // hash -> { resolve, reject, aoProgresso }
     this.pl = null;
     this.timer = null;
@@ -108,6 +119,7 @@ export class Sala extends EventTarget {
     pl.on('peerclose', (peer) => {
       this.auth.delete(peer.id);
       this.presenca.delete(peer.id);
+      this.pararDigitando(peer.id);
       this.mudou();
     });
     pl.on('msg', (peer, msg) => this.tratar(peer, msg).catch((err) => console.warn('[sala]', err)));
@@ -170,7 +182,7 @@ export class Sala extends EventTarget {
   /** Minha presença de voz (só para membros aceitos). */
   enviarOla(peer) {
     const { canal, camera, tela, semMic, mudo, surdo } = this.minhaVoz;
-    this.enviar(peer, { t: 'ola', voz: canal, camera, tela, semMic, mudo, surdo });
+    this.enviar(peer, { t: 'ola', voz: canal, camera, tela, semMic, mudo, surdo, status: this.status });
   }
 
   /**
@@ -180,6 +192,7 @@ export class Sala extends EventTarget {
   async expulsar(peer, autor) {
     this.auth.delete(peer.id);
     this.presenca.delete(peer.id);
+    this.pararDigitando(peer.id);
     this.mudou();
     try {
       const lista = await this.obterEntradas(autor);
@@ -192,6 +205,7 @@ export class Sala extends EventTarget {
   fechar(peer) {
     this.auth.delete(peer.id);
     this.presenca.delete(peer.id);
+    this.pararDigitando(peer.id);
     try {
       peer.close?.();
     } catch {}
@@ -221,6 +235,7 @@ export class Sala extends EventTarget {
           this.enviarResumo(peer);
         } else {
           this.presenca.delete(peer.id);
+          this.pararDigitando(peer.id);
         }
       }
     }
@@ -237,14 +252,28 @@ export class Sala extends EventTarget {
     if (!a?.autor) return; // nada antes da prova de identidade
     switch (d.t) {
       case 'ola':
-        this.presenca.set(peer.id, { autor: a.autor, ...estadoVoz(d.voz, d) });
+        if (!a.completo) return;
+        this.presenca.set(peer.id, { autor: a.autor, ...estadoVoz(d.voz, d), status: statusValido(d.status) });
         return this.mudou();
+      case 'status': {
+        const p = this.presenca.get(peer.id);
+        if (!p) return;
+        p.status = statusValido(d.s);
+        return this.mudou();
+      }
+      case 'digitando':
+        if (!a.completo || !CANAL_RE.test(d.canal ?? '')) return;
+        return this.marcarDigitando(peer.id, a.autor, d.canal);
       case 'voz': {
         const p = this.presenca.get(peer.id);
         if (!p) return;
         Object.assign(p, estadoVoz(d.canal, d));
         return this.mudou();
       }
+      case 'voz-expulsar':
+        if (!a.completo || !HASH_RE.test(d.alvo ?? '') || !CANAL_RE.test(d.canal ?? '')) return;
+        if (!this.podeModerar(a.autor, d.alvo)) return;
+        return this.aplicarExpulsaoVoz(d.alvo, d.canal, a.autor);
       case 'resumo': {
         if (d.r && typeof d.r === 'object') this.dispatchEvent(new CustomEvent('resumo', { detail: { r: d.r, autor: a.autor } }));
         const lista = faltantes(await this.obterEntradas(a.autor), d.r);
@@ -253,6 +282,8 @@ export class Sala extends EventTarget {
       }
       case 'entradas':
         if (!Array.isArray(d.e)) return;
+        // Chegou mensagem de quem estava digitando: o aviso some na hora.
+        if (d.e.some((e) => e?.autor === a.autor && e?.tipo === 'msg.criar')) this.pararDigitando(peer.id);
         await this.receber(this.politica(a.autor).restringir ? filtrarRecebidas(d.e, a.autor) : d.e);
         return;
       case 'pedir-arquivo':
@@ -344,6 +375,77 @@ export class Sala extends EventTarget {
     this.mudou();
   }
 
+  /** Tira alguém de um canal de voz (quem chama já conferiu a permissão). */
+  expulsarVoz(alvo, canal) {
+    this.paraMembros({ t: 'voz-expulsar', alvo, canal });
+    this.aplicarExpulsaoVoz(alvo, canal, this.eu);
+  }
+
+  /**
+   * Some com a presença de voz do alvo naquele canal (se ele ignorar e voltar a se anunciar, aparece de novo,
+   * como quem entra outra vez). O app do alvo ouve 'expulsoVoz' e sai do canal.
+   */
+  aplicarExpulsaoVoz(alvo, canal, por) {
+    for (const p of this.presenca.values()) if (p.autor === alvo && p.voz === canal) Object.assign(p, estadoVoz(null, {}));
+    this.dispatchEvent(new CustomEvent('expulsoVoz', { detail: { alvo, canal, por } }));
+    this.mudou();
+  }
+
+  /** Chave pública de quem está do outro lado de uma conexão (null antes da prova de identidade). */
+  autorDe(peerId) {
+    return this.auth.get(peerId)?.autor ?? null;
+  }
+
+  // ---------- status e "digitando" (efêmeros, fora do log) ----------
+
+  /** Envia a todos os membros aceitos conectados. */
+  paraMembros(msg) {
+    if (this.pl) for (const peer of this.pl.peers.values()) if (this.auth.get(peer.id)?.completo) this.enviar(peer, msg);
+  }
+
+  anunciarStatus(status) {
+    this.status = statusValido(status);
+    this.paraMembros({ t: 'status', s: this.status });
+  }
+
+  anunciarDigitando(canal) {
+    if (CANAL_RE.test(canal ?? '')) this.paraMembros({ t: 'digitando', canal });
+  }
+
+  marcarDigitando(peerId, autor, canal) {
+    const antes = this.digitando.get(peerId);
+    clearTimeout(antes?.timer);
+    const timer = setTimeout(() => this.pararDigitando(peerId), DIGITANDO_MS);
+    this.digitando.set(peerId, { autor, canal, ate: Date.now() + DIGITANDO_MS, timer });
+    if (antes?.canal !== canal) this.mudou();
+  }
+
+  pararDigitando(peerId) {
+    const d = this.digitando.get(peerId);
+    if (!d) return;
+    clearTimeout(d.timer);
+    this.digitando.delete(peerId);
+    this.mudou();
+  }
+
+  /** Chaves de quem está digitando no canal agora. */
+  quemDigita(canal) {
+    const agora = Date.now();
+    return [...new Set([...this.digitando.values()].filter((d) => d.canal === canal && d.ate > agora).map((d) => d.autor))];
+  }
+
+  /** Status de um membro conectado ('online' | 'ausente' | 'ocupado'), ou null se não está online aqui. */
+  statusDe(autor) {
+    let achou = null;
+    for (const p of this.presenca.values()) {
+      if (p.autor !== autor) continue;
+      // Mesma pessoa em dois aparelhos: vale o mais "disponível".
+      if (p.status === 'online') return 'online';
+      if (!achou || p.status === 'ausente') achou = p.status;
+    }
+    return achou;
+  }
+
   /** [{ peerId, autor, camera, tela, semMic, mudo, surdo }] dos membros aceitos que estão no canal de voz. */
   participantesVoz(canal) {
     return [...this.presenca]
@@ -393,6 +495,8 @@ export class Sala extends EventTarget {
     this.downloads.clear();
     this.auth.clear();
     this.presenca.clear();
+    for (const d of this.digitando.values()) clearTimeout(d.timer);
+    this.digitando.clear();
     this.pl?.destroy();
     this.pl = null;
   }

@@ -15,6 +15,11 @@ export function padroes() {
     microfoneId: null, // deviceId (null = padrão do sistema)
     altoFalanteId: null,
     cameraId: null,
+    modoMic: 'voz', // 'voz' (detecção de voz) | 'ptt' (apertar para falar)
+    teclaPtt: 'KeyV', // KeyboardEvent.code
+    limiarMic: null, // sensibilidade: null = automática (sempre transmite); número = limiar em dB
+    volumes: {}, // { [chave pública]: 0..2 } volume de cada pessoa, só para mim (1 = normal)
+    mutadosPorMim: [], // chaves públicas que eu não quero ouvir
     // Conexão
     trackersExtras: [], // somados aos padrão; nunca os substituem
     usarIcePadrao: true,
@@ -23,6 +28,16 @@ export function padroes() {
     // Armazenamento
     autoBaixarMidia: true,
     limiteAutoBaixarMB: 25,
+    // Notificações
+    notificar: 'todas', // 'todas' | 'mencoes' | 'nenhuma'
+    notificarSistema: false, // notificações do navegador (pede permissão ao ligar)
+    somNotificacao: true,
+    gruposSilenciados: [], // ids de grupos sem notificação
+    // Presença
+    status: 'online', // 'online' | 'ausente' | 'ocupado' (ocupado = não perturbe: sem notificações)
+    // Leitura: { [grupo]: { [canal]: hlc da última mensagem lida } }. lidasDesde = antes disto conta como lido.
+    lidas: {},
+    lidasDesde: null,
   };
 }
 
