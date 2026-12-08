@@ -87,6 +87,8 @@ export class Sala extends EventTarget {
    * @param {(lista: object[]) => Promise<void>} o.receber
    * @param {(hash: string) => Promise<{blob: Blob, mime: string}|null>} o.obterArquivo
    * @param {(ator: string, alvo: string) => boolean} [o.podeModerar]  quem pode tirar quem da voz
+   * @param {(autor: string) => boolean} [o.soMembros]  se dado, só aceita quem passar (sala do segredo antigo,
+   *   depois de revogar o convite: só quem já era membro)
    */
   constructor(o) {
     super();
@@ -112,6 +114,7 @@ export class Sala extends EventTarget {
       secret: this.secret,
       trackers: this.trackers,
       rtcConfig: this.rtcConfig,
+      ...(this.wrtc && { wrtc: this.wrtc }), // só no Node (nó sempre ligado); o padrão é o @roamhq/wrtc
     });
     this.pl = pl;
 
@@ -173,6 +176,7 @@ export class Sala extends EventTarget {
     a.autor = d.autor;
     const p = this.politica(a.autor);
     if (p.banido) return this.expulsar(peer, a.autor);
+    if (this.soMembros && !(p.completo && this.soMembros(a.autor))) return this.fechar(peer); // convite revogado
     a.completo = p.completo;
     if (a.completo) this.enviarOla(peer);
     this.enviarResumo(peer);

@@ -122,12 +122,33 @@ describe('interface (fumaça)', () => {
     }
   });
 
+  it('canal grande: desenha só as últimas mensagens, com botão para carregar as anteriores', async () => {
+    const app = await novoApp();
+    await app.criarIdentidade('Ana');
+    const id = await app.criarGrupo('Turma');
+    const canal = canaisVisiveis(app.grupo(id).estado, 'texto')[0].id;
+    for (let i = 0; i < 90; i++) await app.enviarMensagem(id, canal, `mensagem número ${i}`);
+    ui.estado.selecionar(id, canal);
+    const html = await render(app);
+    expect(html).toContain('mensagem número 89');
+    expect(html).not.toContain('mensagem número 5<');
+    expect(html).toContain('Carregar mensagens anteriores (10)');
+  });
+
+  it('identidade com senha: mostra a tela de desbloqueio', async () => {
+    const app = await novoApp();
+    app.bloqueado = { pub: 'P'.repeat(43), nome: 'Ana' };
+    const html = await render(app);
+    expect(html).toContain('Senha deste aparelho');
+    expect(html).toContain('Ana');
+  });
+
   it('cada seção das configurações', async () => {
     const app = await novoApp();
     await app.criarIdentidade('Ana');
     await app.criarGrupo('Turma');
     for (const [secao, texto] of [
-      ['perfil', 'Sua identidade'],
+      ['perfil', 'Senha do aparelho'],
       ['notificacoes', 'Quando avisar'],
       ['backup', 'Backup completo (arquivo)'],
       ['voz', 'Supressão de ruído'],

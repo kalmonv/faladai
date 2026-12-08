@@ -13,6 +13,14 @@ const visivel = computed(() => !!props.g?.estado.pronto && props.g.meuStatus ===
 const estado = computed(() => props.g?.estado);
 const nome = (pub) => nomeNoGrupo(estado.value, pub);
 
+/** Depois de banir, oferece revogar o convite: quem foi banido ainda tem o link (e veria quem está online). */
+async function banir(id, pub) {
+  await app.banirMembro(id, pub);
+  if (confirm('Revogar também o convite? Quem foi banido ainda tem o link atual; um link novo é gerado para os membros.')) {
+    await app.revogarConvite(id);
+  }
+}
+
 const secoes = computed(() => {
   if (!visivel.value) return null;
   const { id, online, souAdmin } = props.g;
@@ -30,7 +38,7 @@ const secoes = computed(() => {
       souDono && mb.cargo !== 'admin' &&
         acao('🛡', 'Tornar admin', () => app.definirCargo(id, mb.pub, 'admin'), `Tornar ${n} admin? Admins aceitam, recusam e banem membros.`),
       souDono && mb.cargo === 'admin' && acao('↓', 'Remover admin', () => app.definirCargo(id, mb.pub, 'membro')),
-      acao('⛔', 'Banir', () => app.banirMembro(id, mb.pub), `Banir ${n}? A pessoa é desconectada e nada do que ela publicar depois vale.`),
+      acao('⛔', 'Banir', () => banir(id, mb.pub), `Banir ${n}? A pessoa é desconectada e nada do que ela publicar depois vale.`),
     ].filter(Boolean);
   };
 
@@ -107,6 +115,13 @@ async function mudarAprovacao(ev) {
             tamanho="size-8 text-xs"
           />
           <span class="reticencias flex-1">{{ nome(it.mb.pub) + selo(it.mb) }}</span>
+          <span
+            v-if="it.mb.no"
+            class="flex-none rounded bg-fundo-3 px-1 text-[10px] font-bold text-texto-fraco"
+            title="Nó sempre ligado: um computador do grupo que guarda e repassa o histórico e os anexos quando ninguém mais está online"
+          >
+            🖥 NÓ
+          </span>
           <span
             v-if="it.acoes.length"
             class="gap-0.5"

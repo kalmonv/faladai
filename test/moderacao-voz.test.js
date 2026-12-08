@@ -43,3 +43,14 @@ describe('voz.silenciar', () => {
     expect(silenciado(estado([DONO, 'voz.silenciar', { chave: ANA, silenciado: 'sim' }]), ANA)).toBe(false);
   });
 });
+
+describe('grupo.convite (revogar convite)', () => {
+  const S = 's'.repeat(43);
+  it('admin troca o segredo; membro comum e segredo mal formado não', () => {
+    expect(estado([DONO, 'grupo.convite', { segredo: S }]).segredo).toBe(S);
+    expect(estado([ANA, 'grupo.convite', { segredo: S }]).segredo).toBeNull();
+    expect(estado([DONO, 'grupo.convite', { segredo: 'curto' }]).segredo).toBeNull();
+    const admin = [DONO, 'membro.cargo', { chave: ANA, cargo: 'admin' }];
+    expect(estado(admin, [ANA, 'grupo.convite', { segredo: S }]).segredo).toBe(S);
+  });
+});

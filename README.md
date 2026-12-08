@@ -46,6 +46,17 @@ Cada `?perfil=` tem identidade e banco próprios:
   visto, então nem mensagens com data falsa passam. O dono nomeia admins (`membro.cargo`). As regras ficam em
   `src/core/estado.js`; o status de cada pessoa sai do log, como o resto.
 - **Persistência**: IndexedDB (Dexie) — `src/db/banco.js`.
+- **Desempenho com histórico grande**: entradas novas são aplicadas sobre o estado atual (`avancarEstado` em
+  `src/core/estado.js`); o log só é reprocessado quando chega entrada de membros ou fora de ordem. Grupos com 500+
+  entradas guardam uma *fotografia* do estado (tabela `fotos`) e abrem aplicando só o que veio depois dela
+  (`restoDaFotografia`; `VERSAO_ESTADO` invalida fotografias antigas quando as regras mudam). A lista de mensagens
+  desenha só as últimas 80 e carrega mais ao rolar para cima.
+- **Senha do aparelho** (Configurações → Perfil): a chave privada passa a ficar só cifrada no banco
+  (PBKDF2 + AES-GCM, `src/core/cofre.js`) e o app pede a senha ao abrir. As conversas guardadas não são cifradas.
+- **Revogar convite** (botão ↻ ao lado de "Copiar convite", admins): publica `grupo.convite` com um segredo novo.
+  Só membros aceitos recebem essa entrada e trocam de sala sozinhos. O segredo antigo continua aberto por 30 dias,
+  mas só para quem já era membro (`soMembros` em `src/net/sala.js`): quem estava offline na troca recebe o novo
+  por ali. Depois de banir alguém, o app oferece revogar.
 - **Interface** (`src/ui/`, Vue 3 + Tailwind): o `App` (`src/app/app.js`) não vira objeto reativo. Ele avisa
   `mudou`, e um contador reativo faz os componentes recalcularem o que leem dele (`src/ui/contexto.js`, `doApp`).
   Cores e peças comuns do tema ficam em `src/ui/estilo.css` (`@theme`). Pastas: `inicio/` (primeiro acesso),
@@ -112,6 +123,25 @@ Cada `?perfil=` tem identidade e banco próprios:
     (só TURN) e diagnóstico por peer (latência, conexão direta ou via TURN).
   - *Armazenamento*: espaço usado, limpar anexos baixados (nunca os enviados), download automático.
 
+### Nó sempre ligado (opcional)
+
+Um peer sem interface que o próprio grupo roda num PC velho, Raspberry Pi (64 bits) ou VPS, só para guardar e
+repassar o histórico e os anexos quando mais ninguém está online. Não é um servidor central: é um membro como
+outro qualquer (com identidade própria, marcado com 🖥 NÓ na lista), que precisa ser aceito por um admin e só vê o
+que um membro vê. Precisa de Node 20+ e do `@roamhq/wrtc` (WebRTC para Node, instalado pelo `npm install`; há
+binários para Linux x64/arm64, macOS e Windows x64, mas não Windows ARM64).
+
+```bash
+npm install
+npm run no -- entrar "<link ou código do convite>"   # depois aceite o nó em PEDIDOS, no app
+npm run no                                            # nas próximas vezes (ex.: num serviço do systemd)
+npm run no -- --dados /var/lib/faladai --limite-anexo-mb 50
+```
+
+O banco do App roda sobre o `fake-indexeddb` e cada gravação é espelhada num diário em disco
+(`<dados>/banco.jsonl` + `<dados>/arquivos/`) — `src/no/persistencia.js`. O nó baixa anexos (até o limite) e
+fotos de perfil — `src/no/no.js`; a linha de comando fica em `src/no/cli.js`.
+
 ### Voz em outros aparelhos
 
 O navegador só libera o microfone em contexto seguro: `localhost` funciona, mas para testar de outro aparelho
@@ -119,11 +149,14 @@ da rede é preciso HTTPS (ex.: `npm run build` + hospedar em HTTPS, ou um túnel
 
 ## Limitações conhecidas
 
-- Só sincroniza com quem está online; sem ninguém do grupo online, quem entra fica aguardando.
+- Só sincroniza com quem está online; sem ninguém do grupo online (nem um nó sempre ligado), quem entra fica aguardando.
 - Malha completa: pensado para grupos pequenos/médios.
 - Com aprovação ligada, o pedido só é aceito quando um admin está online (o pedido fica guardado no log até lá).
-- Quem foi banido continua com o que já tinha baixado e ainda tem o segredo do convite: não conversa com ninguém,
-  mas ainda vê no tracker os IPs de quem está na sala. Trocar o segredo do grupo resolveria isso (não implementado).
+- Quem foi banido continua com o que já tinha baixado. Até alguém revogar o convite, ele ainda tem o segredo: não
+  conversa com ninguém, mas vê no tracker os IPs de quem está na sala.
+- Depois de revogar o convite, um membro que ainda não atualizou (offline na troca) pode receber o pedido de quem
+  só tem o link antigo e repassá-lo; o pedido continua precisando ser aceito por um admin.
+- Mesma identidade em dois aparelhos ao mesmo tempo pode repetir a numeração das entradas (use um aparelho por vez).
 - A prova de identidade lê as fingerprints DTLS de um campo interno do peerlink (`_pc`); se ele mudar, a prova
   continua valendo, mas deixa de ser amarrada à conexão.
 - "Apertar para falar" pelo teclado só funciona com a aba do faladai em foco (o navegador não entrega teclas de
@@ -132,4 +165,5 @@ da rede é preciso HTTPS (ex.: `npm run build` + hospedar em HTTPS, ou um túnel
   áudio (use fone). No iPhone, o volume abaixo de 100% pode ser ignorado (o Safari não deixa mudar `audio.volume`).
 - Silenciar e tirar da voz são respeitados por apps honestos: um app modificado pode continuar enviando áudio,
   mas os outros não o tocam (silenciado) ou o tiram da lista (tirado da voz, até ele se anunciar de novo).
-- Estado é reconstruído inteiro a cada mudança (otimizar com snapshots quando o log crescer).
+- O nó sempre ligado guarda o banco inteiro na memória (o `fake-indexeddb` não grava em disco); só os anexos ficam
+  no disco. Para grupos muito grandes, isso pesa num Raspberry.

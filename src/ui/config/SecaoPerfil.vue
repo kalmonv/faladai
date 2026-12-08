@@ -6,6 +6,7 @@ import Avatar from '../comum/Avatar.vue';
 import { curta } from '../../core/identidade.js';
 import { agir, copiar } from '../util.js';
 import Bloco from '../comum/Bloco.vue';
+import SenhaAparelho from './SenhaAparelho.vue';
 import Persistencia from './Persistencia.vue';
 
 const { app } = usarApp();
@@ -70,6 +71,7 @@ const removerFoto = () => agir(() => app.definirFoto(null), 'Remover sua foto de
       <button type="button" class="btn btn-sec btn-md" @click="copiarChave">Copiar chave pública</button>
     </div>
   </Bloco>
+  <SenhaAparelho />
   <Persistencia />
   <p class="ajuda mt-5">Para levar sua identidade e suas conversas para outro aparelho, veja a seção Backup.</p>
 </template>

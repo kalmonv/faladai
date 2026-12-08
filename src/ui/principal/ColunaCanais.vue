@@ -47,6 +47,19 @@ async function copiarConvite() {
   else await pedirTexto('Copie o convite', { valor: link });
 }
 
+async function revogarConvite() {
+  const pergunta =
+    'Revogar o convite? O link atual deixa de funcionar para quem ainda não é membro, e um link novo é gerado. ' +
+    'Os membros passam para o novo sozinhos (quem estiver offline, ao voltar).';
+  if (!confirm(pergunta)) return;
+  try {
+    await app.revogarConvite(props.g.id);
+    await copiarConvite();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
 function alternarSilencio() {
   const lista = app.config.get('gruposSilenciados');
   const id = props.g.id;
@@ -135,7 +148,12 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
           {{ silenciado ? '🔕' : '🔔' }}
         </button>
       </div>
-      <button type="button" class="btn mx-3 mt-3" @click="copiarConvite">Copiar convite</button>
+      <div class="mx-3 mt-3 flex gap-1.5">
+        <button type="button" class="btn flex-1" @click="copiarConvite">Copiar convite</button>
+        <button v-if="g.souAdmin" type="button" class="btn btn-sec px-3" title="Revogar convite (gera um link novo)" @click="revogarConvite">
+          ↻
+        </button>
+      </div>
 
       <div class="flex flex-1 flex-col overflow-y-auto pb-2">
         <div class="flex items-center justify-between px-4 pt-4 pb-1 text-xs font-bold text-texto-fraco">

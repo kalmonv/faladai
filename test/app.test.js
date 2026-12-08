@@ -46,7 +46,9 @@ class SalaFalsa extends EventTarget {
   }
   vizinhos() {
     return [...this.rede.salas].filter(
-      (s) => s !== this && s.grupo === this.grupo && s.secret === this.secret && !this.politica(s.eu).banido && !s.politica(this.eu).banido,
+      (s) =>
+        s !== this && s.grupo === this.grupo && s.secret === this.secret && !this.politica(s.eu).banido && !s.politica(this.eu).banido &&
+        (!this.soMembros || this.soMembros(s.eu)) && (!s.soMembros || s.soMembros(this.eu)),
     );
   }
   receberDe(autor, lista) {
@@ -739,4 +741,192 @@ describe('App: moderação de voz', () => {
     expect(bia.voz.sair).toHaveBeenCalled();
     expect(avisos).toEqual([{ grupo: g, canal: 'voz', por: 'Ana' }]);
   });
+});
+
+describe('Nó sempre ligado', () => {
+  it('aceito como membro, guarda log e anexos e os entrega quando o autor está offline', async () => {
+    const { No } = await import('../src/no/no.js');
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma');
+    const bia = await pessoa(rede, 'Bia');
+    await entrarAceito(rede, ana, bia, g);
+
+    const noApp = new App({ perfil: `teste-no-${n++}`, criarSala: rede.fabrica, ehNo: true });
+    rede.apps.add(noApp);
+    await noApp.iniciar();
+    await noApp.criarIdentidade('Nó da turma');
+    await noApp.entrarPorConvite(ana.convite(g));
+    await rede.ocioso();
+    expect(ana.grupo(g).estado.membros.get(noApp.eu)).toMatchObject({ status: 'pendente', no: true, nome: 'Nó da turma' });
+    await ana.aceitarMembro(g, noApp.eu);
+    await rede.ocioso();
+    const no = new No(noApp);
+
+    // Bia fica offline; Ana manda uma mensagem com anexo e também sai.
+    bia.grupos.get(g).sala.destruir();
+    await ana.enviarMensagem(g, 'geral', 'material', { arquivos: [new File(['conteúdo do pdf'], 'aula.pdf', { type: 'application/pdf' })] });
+    await rede.ocioso();
+    await no.varrer();
+    const anexo = noApp.grupo(g).estado.mensagens.get('geral').at(-1).anexos[0];
+    expect(await noApp.arquivoLocal(anexo.hash)).toBeTruthy();
+    ana.grupos.get(g).sala.destruir();
+
+    // Bia volta: só o nó está online, e ele entrega a mensagem e o anexo.
+    bia.conectar(bia.grupos.get(g));
+    await rede.ocioso();
+    const m = bia.grupo(g).estado.mensagens.get('geral').at(-1);
+    expect(m.texto).toBe('material');
+    expect(await (await bia.obterArquivo(g, m.anexos[0])).text()).toBe('conteúdo do pdf');
+    // O perfil do nó o identifica como nó (a interface mostra 🖥).
+    expect(bia.grupo(g).estado.membros.get(noApp.eu).no).toBe(true);
+  });
+
+  it('não guarda anexos acima do limite e espera antes de tentar de novo o que falhou', async () => {
+    const { No } = await import('../src/no/no.js');
+    let agora = 0;
+    const baixados = [];
+    const app = new EventTarget();
+    const anexo = (hash, tamanho) => ({ hash, tamanho, nome: hash, mime: '' });
+    app.grupos = new Map([
+      ['g', { id: 'g', meuStatus: 'aceito', estado: { membros: new Map(), mensagens: new Map([['c', [{ anexos: [anexo('a', 10), anexo('b', 5 * 1024 * 1024)] }]]]) } }],
+    ]);
+    app.arquivoLocal = async () => null;
+    let falhar = true;
+    app.obterArquivo = async (g, a) => {
+      if (falhar) throw new Error('ninguém tem');
+      baixados.push(a.hash);
+    };
+    const no = new No(app, { limiteAnexoMB: 1, agora: () => agora });
+    await no.varrer();
+    falhar = false;
+    await no.varrer();
+    expect(baixados).toEqual([]); // ainda esperando
+    agora = 61_000;
+    await no.varrer();
+    expect(baixados).toEqual(['a']); // 'b' passa do limite
+  });
+});
+
+describe('Senha do aparelho', () => {
+  it('guarda a chave só cifrada; ao reabrir pede a senha; sem a senha certa não abre', async () => {
+    const rede = new RedeFalsa();
+    const perfil = `teste-senha-${n++}`;
+    const ana = rede.app(perfil);
+    await ana.iniciar();
+    await ana.criarIdentidade('Ana');
+    const g = await ana.criarGrupo('Turma');
+    await ana.definirSenha('segredo123', { iteracoes: 1000 });
+    const reg = await ana.db.identidade.get('eu');
+    expect(reg.priv).toBeUndefined();
+    expect(reg.cofre).toBeTruthy();
+    // Backups continuam funcionando com a identidade aberta.
+    expect(await ana.exportarIdentidade()).toBeTruthy();
+    ana.grupos.get(g).sala.destruir();
+    ana.db.close();
+
+    const denovo = rede.app(perfil);
+    await denovo.iniciar();
+    expect(denovo.temIdentidade).toBe(false);
+    expect(denovo.bloqueado).toMatchObject({ nome: 'Ana', pub: ana.eu });
+    await expect(denovo.desbloquear('errada')).rejects.toThrow('Senha incorreta');
+    await denovo.desbloquear('segredo123');
+    expect(denovo.eu).toBe(ana.eu);
+    expect(denovo.grupos.has(g)).toBe(true);
+    await denovo.enviarMensagem(g, 'geral', 'assinada depois de desbloquear');
+
+    // Tirar a senha volta a guardar a chave em claro.
+    await denovo.definirSenha('');
+    expect((await denovo.db.identidade.get('eu')).priv).toBeTruthy();
+    expect(denovo.comSenha).toBe(false);
+  });
+
+  it('senha curta é recusada', async () => {
+    const app = await pessoa(new RedeFalsa(), 'Ana');
+    await expect(app.definirSenha('123')).rejects.toThrow('pelo menos');
+  });
+});
+
+describe('Revogar convite', () => {
+  it('em grupo aberto (sem aprovação), o link antigo também deixa de valer', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma', { aprovacao: false });
+    const antigo = ana.convite(g);
+    await ana.revogarConvite(g);
+    await rede.ocioso();
+    const dani = await pessoa(rede, 'Dani');
+    await dani.entrarPorConvite(antigo);
+    await rede.ocioso();
+    expect(dani.grupo(g).estado.pronto).toBe(false); // não recebeu nem a criação do grupo
+  });
+
+  it('troca o segredo: membros online e offline passam para o novo; o link antigo não traz mais ninguém', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma');
+    const bia = await pessoa(rede, 'Bia');
+    await entrarAceito(rede, ana, bia, g);
+    const caio = await pessoa(rede, 'Caio');
+    await entrarAceito(rede, ana, caio, g);
+    const antigo = ana.convite(g);
+
+    // Caio está offline quando a Ana revoga; a Bia está online.
+    caio.desconectar(caio.grupos.get(g));
+    const novo = await ana.revogarConvite(g);
+    await rede.ocioso();
+    expect(novo).not.toBe(antigo);
+    expect(bia.convite(g)).toBe(novo);
+
+    // Quem tem só o link antigo pede para entrar, mas o pedido não chega a ninguém.
+    const dani = await pessoa(rede, 'Dani');
+    await dani.entrarPorConvite(antigo);
+    await rede.ocioso();
+    expect(ana.grupo(g).estado.membros.has(dani.eu)).toBe(false);
+
+    // Caio volta com o segredo antigo: a sala antiga (só membros) o atualiza.
+    caio.conectar(caio.grupos.get(g));
+    await rede.ocioso();
+    expect(caio.convite(g)).toBe(novo);
+    await caio.enviarMensagem(g, 'geral', 'cheguei');
+    await rede.ocioso();
+    expect(ana.grupo(g).estado.mensagens.get('geral').at(-1).texto).toBe('cheguei');
+
+    // Com o link novo, entra normalmente (como pedido).
+    const edu = await pessoa(rede, 'Edu');
+    await edu.entrarPorConvite(novo);
+    await rede.ocioso();
+    expect(ana.grupo(g).estado.membros.get(edu.eu)?.status).toBe('pendente');
+    await expect(bia.revogarConvite(g)).rejects.toThrow('Só admins');
+  });
+});
+
+describe('Fotografia do estado no App', () => {
+  it('grupo grande reabre a partir da fotografia (e aplica o que veio depois)', async () => {
+    const rede = new RedeFalsa();
+    const perfil = `teste-foto-${n++}`;
+    const ana = rede.app(perfil);
+    await ana.iniciar();
+    await ana.criarIdentidade('Ana');
+    const g = await ana.criarGrupo('Turma');
+    for (let i = 0; i < 500; i++) await ana.enviarMensagem(g, 'geral', `m${i}`);
+    const grupo = ana.grupos.get(g);
+    clearTimeout(grupo.timerFoto);
+    await ana.db.fotos.put({ g, estado: grupo.estado }); // o que o timer faria
+    await ana.enviarMensagem(g, 'geral', 'depois da fotografia');
+    ana.desconectar(grupo);
+    clearTimeout(grupo.timerFoto);
+    ana.db.close();
+
+    const denovo = rede.app(perfil);
+    await denovo.iniciar();
+    const g2 = denovo.grupos.get(g);
+    clearTimeout(g2.timerFoto);
+    expect(g2.fotoTotal).toBeGreaterThan(500); // abriu pela fotografia
+    const msgs = g2.estado.mensagens.get('geral');
+    expect(msgs.length).toBe(501);
+    expect(msgs.at(-1).texto).toBe('depois da fotografia');
+    expect(g2.estado.total).toBe(g2.entradas.length);
+    denovo.desconectar(g2);
+  }, 30_000);
 });

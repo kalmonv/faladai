@@ -59,10 +59,16 @@ export function estadoVazio(grupoId) {
     canais: new Map(), // id -> { id, nome, tipo: 'texto'|'voz', apagado, ordem }
     mensagens: new Map(), // canalId -> [mensagem]
     msgPorId: new Map(),
-    // pub -> { pub, nome, foto, status: null|'pendente'|'aceito'|'banido', cargo: 'dono'|'admin'|'membro', janelas, pedidoEm, silenciadoVoz }
+    // pub -> { pub, nome, foto, status: null|'pendente'|'aceito'|'banido', cargo: 'dono'|'admin'|'membro', janelas, pedidoEm, silenciadoVoz, no }
     // janelas: [{ de: hlc, ate: seq }] — entradas do autor só valem se hlc >= de e seq <= ate em alguma janela.
     membros: new Map(),
-    total: 0,
+    segredo: null, // segredo atual do convite, se algum admin já o trocou (grupo.convite)
+    segredoEm: null,
+    total: 0, // entradas consideradas (inclusive inválidas e a criação)
+    membrosAplicados: 0, // quantas eram de membros
+    ultima: null, // { id, hlc } da última entrada (fora as de membros) aplicada, na ordem do log
+    versao: 0, // muda a cada avancarEstado (o objeto é o mesmo: quem guarda cache usa isto)
+    versaoEstado: VERSAO_ESTADO,
   };
 }
 
@@ -79,7 +85,7 @@ const CARGOS = ['admin', 'membro'];
 function membro(s, pub) {
   let m = s.membros.get(pub);
   if (!m) {
-    m = { pub, nome: null, foto: null, status: null, cargo: pub === s.dono ? 'dono' : 'membro', pedidoEm: null, silenciadoVoz: false, janelas: s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }] };
+    m = { pub, nome: null, foto: null, status: null, cargo: pub === s.dono ? 'dono' : 'membro', pedidoEm: null, silenciadoVoz: false, no: false, janelas: s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }] };
     s.membros.set(pub, m);
   }
   return m;
@@ -137,6 +143,7 @@ const regrasMembro = {
     m.status = 'pendente';
     m.pedidoEm = e.hlc;
     if (nomeValido(e.dados.nome)) m.nome = e.dados.nome;
+    m.no = e.dados.no === true;
   },
 
   'membro.aceitar'(s, e) {
@@ -210,6 +217,16 @@ const regras = {
     const m = s.membros.get(e.autor);
     m.nome = e.dados.nome;
     m.foto = foto;
+    m.no = e.dados.no === true; // "nó sempre ligado": um peer sem interface que guarda e repassa o histórico
+  },
+
+  // Revogar convite: um admin troca o segredo do grupo. Só membros aceitos recebem esta entrada
+  // (não é pública: core/acesso.js), então quem só tinha o link antigo não fica sabendo do novo.
+  'grupo.convite'(s, e) {
+    const { segredo } = e.dados;
+    if (!ehAdmin(s, e.autor) || typeof segredo !== 'string' || !SEGREDO_RE.test(segredo)) return false;
+    s.segredo = segredo;
+    s.segredoEm = e.hlc;
   },
 
   'canal.criar'(s, e) {
@@ -330,6 +347,11 @@ function aplicar(s, e) {
   regra(s, e);
 }
 
+const SEGREDO_RE = /^[A-Za-z0-9_-]{43}$/;
+
+/** Muda sempre que as regras (ou o formato do estado) mudam: fotografias antigas deixam de valer. */
+export const VERSAO_ESTADO = 2;
+
 /** `entradas` já validadas (assinatura/hash) e deduplicadas. */
 export function construirEstado(grupoId, entradas) {
   const s = estadoVazio(grupoId);
@@ -352,8 +374,76 @@ export function construirEstado(grupoId, entradas) {
   const previa = { ...s, membros: s.membros };
   processarMembros(s, genesis, deMembros, ctx, (e) => e.tipo === 'membro.pedir' || permitido(previa, e));
 
+  s.membrosAplicados = deMembros.length;
   for (const e of resto) if (!TIPOS_MEMBRO.has(e.tipo)) aplicar(s, e);
+  s.ultima = resto.findLast((e) => !TIPOS_MEMBRO.has(e.tipo)) ?? null;
+  if (s.ultima) s.ultima = { id: s.ultima.id, hlc: s.ultima.hlc };
   return s;
+}
+
+/**
+ * Aplica entradas novas sobre um estado já construído, sem reprocessar o log — o caso comum
+ * (mensagens, reações, edições chegando em ordem). Só dá quando nenhuma delas é de membros
+ * (que podem mudar a validade de entradas antigas) e todas vêm depois da última aplicada.
+ * Devolve o novo estado, ou null (sem mexer em nada) quando é preciso reconstruir com construirEstado.
+ * Atenção: as coleções (Maps, listas) são compartilhadas com o estado anterior, que deixa de valer.
+ */
+export function avancarEstado(s, novas) {
+  if (!s.pronto || !novas.length) return s;
+  const ordenadas = [...novas].sort(compararEntradas);
+  if (ordenadas.some((e) => TIPOS_MEMBRO.has(e.tipo) || e.tipo === 'grupo.criar')) return null;
+  if (s.ultima && compararEntradas(ordenadas[0], s.ultima) <= 0) return null;
+  // Objeto novo (as coleções são as mesmas): quem compara por identidade percebe a mudança.
+  const n = { ...s };
+  for (const e of ordenadas) {
+    copiarAlvos(n, e);
+    aplicar(n, e);
+  }
+  const ultima = ordenadas.at(-1);
+  n.ultima = { id: ultima.id, hlc: ultima.hlc };
+  n.total += novas.length;
+  n.versao = (s.versao ?? 0) + 1;
+  return n;
+}
+
+/**
+ * Antes de aplicar uma entrada no lugar, troca por cópias os objetos que ela pode alterar
+ * (mensagem alvo, canais, o membro autor): a interface compara por identidade para redesenhar.
+ */
+function copiarAlvos(s, e) {
+  const m = typeof e.dados?.alvo === 'string' ? s.msgPorId.get(e.dados.alvo) : null;
+  if (m) {
+    const copia = { ...m, reacoes: new Map([...m.reacoes].map(([k, v]) => [k, new Set(v)])) };
+    s.msgPorId.set(m.id, copia);
+    const lista = s.mensagens.get(m.canal);
+    const i = lista.lastIndexOf(m);
+    if (i >= 0) lista[i] = copia;
+  }
+  if (e.tipo.startsWith('canal.')) for (const [id, c] of s.canais) s.canais.set(id, { ...c });
+  for (const pub of [e.autor, e.dados?.chave]) {
+    const mb = typeof pub === 'string' && s.membros.get(pub);
+    if (mb) s.membros.set(pub, { ...mb });
+  }
+}
+
+/**
+ * Uma fotografia (estado salvo) ainda vale para estas entradas? Vale se as entradas de membros são
+ * as mesmas e as demais até s.ultima também (o log só cresce: basta contar). As que vierem depois
+ * são aplicadas com avancarEstado. Devolve as entradas que faltam aplicar, ou null se não vale.
+ */
+export function restoDaFotografia(s, entradas) {
+  if (!s?.pronto || s.versaoEstado !== VERSAO_ESTADO) return null;
+  let membros = 0;
+  let ate = 0;
+  const depois = [];
+  for (const e of entradas) {
+    if (e.id === s.id) continue; // a criação do grupo
+    if (TIPOS_MEMBRO.has(e.tipo)) membros++;
+    else if (s.ultima && compararEntradas(e, s.ultima) <= 0) ate++;
+    else depois.push(e);
+  }
+  const naoMembros = s.total - 1 - s.membrosAplicados;
+  return membros === s.membrosAplicados && ate === naoMembros ? depois : null;
 }
 
 /** Membros agrupados por status, para a interface. */

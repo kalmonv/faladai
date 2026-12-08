@@ -21,6 +21,11 @@ export function abrirBanco(perfil = 'principal') {
     // { chave: 'prefs', ...preferências } — configurações deste perfil
     config: 'chave',
   });
+  db.version(4).stores({
+    // { g, estado } — fotografia do estado do grupo (core/estado.js), para abrir grupos grandes sem
+    // reprocessar o log inteiro. Pode ser apagada à vontade: é refeita.
+    fotos: 'g',
+  });
   return db;
 }
 

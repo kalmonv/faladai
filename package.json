@@ -5,7 +5,8 @@
     "test": "node scripts/vitest.mjs run",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "no": "node src/no/cli.js"
   },
   "type": "module",
   "private": true,
@@ -13,15 +14,18 @@
     "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "dexie": "^4.4.7",
     "peerlink": "github:kalmonv/peerlink",
-    "vue": "^3.5.47"
+    "vue": "^3.5.47",
+    "fake-indexeddb": "^6.2.9"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^6.1.1",
-    "fake-indexeddb": "^6.2.9",
     "tailwindcss": "^4.3.5",
     "vite": "^8.4.2",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2"
+  },
+  "optionalDependencies": {
+    "@roamhq/wrtc": "^0.10.0"
   }
 }

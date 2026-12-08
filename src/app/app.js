@@ -6,13 +6,14 @@ import { gerarChaves, carregarChaves, assinar, verificar } from '../core/identid
 import { Relogio, ler as lerHlc, formatar as formatarHlc } from '../core/relogio.js';
 import { criarEntrada, validarEntrada } from '../core/entrada.js';
 import {
-  construirEstado, estadoVazio, emojiValido, statusDe, ehAdmin, podeModerar, canaisVisiveis, nomeDe,
+  construirEstado, avancarEstado, restoDaFotografia, estadoVazio, emojiValido, statusDe, ehAdmin, podeModerar, canaisVisiveis, nomeDe,
   MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO,
 } from '../core/estado.js';
 import { mencionaA, textoSimples } from '../core/mencoes.js';
 import { curta } from '../core/identidade.js';
 import { politica, entradasVisiveis } from '../core/acesso.js';
 import { exportarBackup, importarBackup } from '../core/backup.js';
+import { cifrarChave, decifrarChave } from '../core/cofre.js';
 import { gerarArquivoBackup, lerArquivoBackup } from '../core/backupCompleto.js';
 import { abrirBanco, inserirEntradas, entradasDoGrupo, ultimoSeq } from '../db/banco.js';
 import { Sala, STATUS } from '../net/sala.js';
@@ -43,10 +44,23 @@ async function comTrava(nome, fn) {
   return fn();
 }
 
+// Grupos com pelo menos tantas entradas guardam uma fotografia do estado (abrem sem reprocessar o log).
+const FOTOGRAFIA_MIN = 500;
+const FOTOGRAFIA_ESPERA_MS = 20_000;
+// Depois de revogar o convite, o segredo antigo continua aberto (só para membros) por este tempo.
+const SEGREDO_ANTIGO_MS = 30 * 24 * 3600_000;
+
 export class App extends EventTarget {
-  constructor({ perfil = 'principal', criarSala = (o) => new Sala(o) } = {}) {
+  /**
+   * @param {object} [o]
+   * @param {boolean} [o.ehNo]  nó sempre ligado (src/no/): se anuncia como nó no perfil e no pedido de entrada
+   * @param {object} [o.opcoesSala]  repassadas a cada Sala (ex.: wrtc no Node)
+   */
+  constructor({ perfil = 'principal', criarSala = (o) => new Sala(o), ehNo = false, opcoesSala = {} } = {}) {
     super();
     this.perfil = perfil;
+    this.ehNo = ehNo;
+    this.opcoesSala = opcoesSala;
     this.criarSala = criarSala;
     this.db = abrirBanco(perfil);
     this.config = new Config(this.db);
@@ -58,6 +72,9 @@ export class App extends EventTarget {
     this.baixando = new Map(); // hash -> Promise<Blob>
     this.tarefas = new Set(); // publicações automáticas em andamento
     this.foto = null; // { hash, mime, tamanho } da minha foto de perfil
+    this.bloqueado = null; // { pub, nome } enquanto a identidade protegida por senha não foi aberta
+    this.privAberta = null; // chave privada (texto), só na memória, depois de aberta
+    this.comSenha = false; // a chave privada está guardada cifrada com a senha do aparelho
     this.ultimoDigitando = new Map(); // `grupo|canal` -> quando avisei "digitando" pela última vez
     this.cacheNaoLidas = new WeakMap(); // estado -> { versao, r }
     this.versaoLidas = 0;
@@ -82,16 +99,69 @@ export class App extends EventTarget {
     if (this.config.get('lidasDesde') == null) await this.config.definir({ lidasDesde: Date.now() });
     const reg = await this.db.identidade.get('eu');
     if (!reg) return this.avisar();
-    this.chaves = await carregarChaves(reg);
     this.nome = reg.nome;
     this.foto = reg.foto ?? null;
+    this.comSenha = !!reg.cofre;
+    // Protegida por senha: espera desbloquear() (a interface mostra a tela de senha).
+    if (reg.cofre) {
+      this.bloqueado = { pub: reg.pub, nome: reg.nome };
+      return this.avisar();
+    }
+    await this.abrirIdentidade(reg.pub, reg.priv);
+  }
 
+  async abrirIdentidade(pub, priv) {
+    this.chaves = await carregarChaves({ pub, priv });
+    this.privAberta = priv; // para backups e para trocar a senha (só na memória)
+    this.bloqueado = null;
     for (const g of await this.db.grupos.toArray()) await this.abrirGrupo(g);
     this.avisar();
   }
 
   get temIdentidade() {
     return !!this.chaves;
+  }
+
+  /** Abre a identidade protegida por senha e conecta aos grupos. Lança "Senha incorreta". */
+  async desbloquear(senha) {
+    if (!this.bloqueado) return;
+    const reg = await this.db.identidade.get('eu');
+    const priv = await decifrarChave(reg.cofre, senha);
+    await conferirParDeChaves(reg.pub, priv);
+    await this.abrirIdentidade(reg.pub, priv);
+  }
+
+  /**
+   * Define, troca (senha nova) ou remove (senha vazia) a senha do aparelho. Só com a identidade aberta.
+   * A chave privada passa a ficar só cifrada no banco.
+   */
+  async definirSenha(senha, { iteracoes } = {}) {
+    if (!this.chaves || !this.privAberta) throw new Error('Abra a identidade primeiro');
+    if (senha) {
+      const cofre = await cifrarChave(this.privAberta, senha, iteracoes ? { iteracoes } : undefined);
+      await this.db.identidade.update('eu', { cofre, priv: undefined });
+    } else {
+      await this.db.identidade.update('eu', { priv: this.privAberta, cofre: undefined });
+    }
+    this.comSenha = !!senha;
+    this.avisar();
+  }
+
+  /** Apaga este perfil inteiro do aparelho (identidade, grupos, anexos). O app precisa ser recarregado. */
+  async apagarPerfil() {
+    await this.voz.sair();
+    for (const g of this.grupos.values()) this.desconectar(g);
+    this.grupos.clear();
+    await this.db.delete();
+  }
+
+  /** Identidade guardada com a chave privada em claro (para os backups, que têm a própria senha). */
+  async identidadeParaBackup() {
+    const reg = await this.db.identidade.get('eu');
+    if (!reg) return null;
+    const priv = reg.priv ?? this.privAberta;
+    if (!priv) throw new Error('Desbloqueie a identidade primeiro');
+    return { ...reg, priv, cofre: undefined };
   }
 
   /** Primeiro acesso: gera o par de chaves neste aparelho e guarda o apelido. */
@@ -102,6 +172,7 @@ export class App extends EventTarget {
     const reg = { id: 'eu', ...(await gerarChaves()), nome };
     await this.db.identidade.add(reg); // add: falha se outra aba criou ao mesmo tempo
     this.chaves = await carregarChaves(reg);
+    this.privAberta = reg.priv;
     this.nome = nome;
     this.avisar();
   }
@@ -117,7 +188,7 @@ export class App extends EventTarget {
 
   /** O que vai em perfil.definir (o perfil inteiro: sem foto = sem foto). */
   dadosPerfil() {
-    return this.foto ? { nome: this.nome, foto: this.foto } : { nome: this.nome };
+    return { nome: this.nome, ...(this.foto && { foto: this.foto }), ...(this.ehNo && { no: true }) };
   }
 
   /** Publica o perfil em todos os grupos em que sou membro aceito. */
@@ -150,7 +221,7 @@ export class App extends EventTarget {
    * Código de backup com a chave privada e os grupos. Sem senha, quem tiver o código vira você.
    */
   async exportarIdentidade(senha = '') {
-    const reg = await this.db.identidade.get('eu');
+    const reg = await this.identidadeParaBackup();
     if (!reg) throw new Error('Este perfil ainda não tem identidade');
     const grupos = await this.db.grupos.toArray();
     return exportarBackup({ pub: reg.pub, priv: reg.priv, nome: reg.nome, grupos }, senha);
@@ -172,7 +243,7 @@ export class App extends EventTarget {
   /** Grava outra identidade neste perfil (o app precisa ser recarregado depois). */
   async trocarIdentidade({ pub, priv, nome }, grupos = []) {
     await this.voz.sair();
-    for (const g of this.grupos.values()) g.sala?.destruir();
+    for (const g of this.grupos.values()) this.desconectar(g);
     this.grupos.clear();
 
     await this.db.transaction('rw', this.db.identidade, this.db.grupos, async () => {
@@ -228,7 +299,7 @@ export class App extends EventTarget {
    */
   async exportarBackupCompleto({ identidade = true, grupos, anexos = 'enviados', senha = '' } = {}, opcoes) {
     const ids = (grupos ?? [...this.grupos.keys()]).filter((id) => this.grupos.has(id));
-    const reg = identidade ? await this.db.identidade.get('eu') : null;
+    const reg = identidade ? await this.identidadeParaBackup() : null;
     const lista = await Promise.all(
       ids.map(async (id) => ({ id, secret: this.grupos.get(id).secret, entradas: await entradasDoGrupo(this.db, id) })),
     );
@@ -368,33 +439,62 @@ export class App extends EventTarget {
     const g = this.grupos.get(id);
     if (!g) return;
     if (this.voz.atual?.grupo === id) await this.voz.sair();
-    g.sala.destruir();
+    this.desconectar(g);
     this.grupos.delete(id);
-    await this.db.transaction('rw', this.db.grupos, this.db.entradas, async () => {
+    clearTimeout(g.timerFoto);
+    await this.db.transaction('rw', this.db.grupos, this.db.entradas, this.db.fotos, async () => {
       await this.db.grupos.delete(id);
       await this.db.entradas.where('g').equals(id).delete();
+      await this.db.fotos.delete(id);
     });
     this.avisar();
   }
 
-  async abrirGrupo({ id, secret, precisaSync = false, entrouEm = 0 }) {
+  async abrirGrupo({ id, secret, precisaSync = false, entrouEm = 0, secretAntigo = null }) {
     const entradas = await entradasDoGrupo(this.db, id);
     for (const e of entradas) this.relogio.observar(e.hlc);
+    // Fotografia do estado (grupos grandes): só aplica o que chegou depois dela, sem reprocessar o log.
+    const foto = entradas.length >= FOTOGRAFIA_MIN ? await this.db.fotos.get(id).catch(() => null) : null;
+    const resto = foto ? restoDaFotografia(foto.estado, entradas) : null;
     const g = {
-      id, secret, entradas, estado: estadoVazio(id), sala: null, perfilEnviado: false, pedidoEnviado: false,
-      meuStatus: null, precisaSync, seqRemoto: 0, resumosDe: new Set(), entrouEm,
+      id, secret, entradas, estado: resto ? foto.estado : estadoVazio(id), sala: null, perfilEnviado: false, pedidoEnviado: false,
+      meuStatus: null, precisaSync, seqRemoto: 0, resumosDe: new Set(), entrouEm, fotoTotal: resto ? foto.estado.total : 0,
+      secretAntigo, // { secret, ate (ms) }: depois de revogar o convite, o segredo anterior vale um tempo, só para membros
+      salaAntiga: null,
     };
     this.grupos.set(id, g);
-    this.recalcular(g);
+    this.recalcular(g, resto);
     this.conectar(g);
   }
 
-  /** Cria e inicia a sala P2P do grupo com as opções de rede atuais. */
+  /**
+   * Cria e inicia a sala P2P do grupo com as opções de rede atuais. Depois de o convite ser revogado,
+   * abre também uma sala no segredo antigo, só para membros aceitos: quem estava offline na troca
+   * entra por ela, recebe o segredo novo pelo log e troca de sala.
+   */
   conectar(g) {
+    g.sala = this.novaSala(g, g.secret);
+    const antigo = g.secretAntigo;
+    if (antigo && antigo.ate > Date.now() && antigo.secret !== g.secret) {
+      // Só quem já aparece no log como membro aceito (num grupo aberto, todo mundo "é aceito").
+      const soMembros = (autor) => g.estado.membros.has(autor) && statusDe(g.estado, autor) === 'aceito';
+      g.salaAntiga = this.novaSala(g, antigo.secret, { soMembros });
+    }
+  }
+
+  desconectar(g) {
+    g.sala?.destruir();
+    g.salaAntiga?.destruir();
+    g.sala = g.salaAntiga = null;
+  }
+
+  novaSala(g, secret, extra = {}) {
     const { trackers, rtcConfig } = opcoesRede((k) => this.config.get(k));
-    g.sala = this.criarSala({
+    const sala = this.criarSala({
+      ...this.opcoesSala,
+      ...extra,
       grupo: g.id,
-      secret: g.secret,
+      secret,
       eu: this.eu,
       trackers,
       rtcConfig,
@@ -408,17 +508,42 @@ export class App extends EventTarget {
       status: this.config.get('status'),
       obterArquivo: (hash) => this.arquivoLocal(hash),
     });
-    g.sala.addEventListener('mudou', () => this.avisar());
-    g.sala.addEventListener('resumo', (ev) => this.aoReceberResumo(g, ev.detail.r, ev.detail.autor));
-    g.sala.addEventListener('expulsoVoz', (ev) => this.aoExpulsarVoz(g, ev.detail));
-    g.sala.iniciar().catch((err) => console.warn('[app] sala', err));
+    sala.addEventListener('mudou', () => this.avisar());
+    sala.addEventListener('resumo', (ev) => this.aoReceberResumo(g, ev.detail.r, ev.detail.autor));
+    if (!extra.soMembros) sala.addEventListener('expulsoVoz', (ev) => this.aoExpulsarVoz(g, ev.detail));
+    sala.iniciar().catch((err) => console.warn('[app] sala', err));
+    return sala;
+  }
+
+  /**
+   * Revoga o convite (admins): sorteia um segredo novo e o publica no log. Quem só tem o link antigo
+   * não entra mais; os membros passam para o segredo novo sozinhos. Devolve o convite novo.
+   */
+  async revogarConvite(grupoId) {
+    const g = this.grupos.get(grupoId);
+    if (!g || !ehAdmin(g.estado, this.eu)) throw new Error('Só admins revogam o convite');
+    await this.publicar(grupoId, 'grupo.convite', { segredo: aleatorio(32) });
+    await this.ocioso();
+    return this.convite(grupoId);
+  }
+
+  /** O log diz que o segredo do grupo mudou: troca de sala (e guarda o antigo por um tempo). */
+  async trocarSegredo(g, novo, desde) {
+    if (g.secret === novo || !this.grupos.has(g.id)) return;
+    g.secretAntigo = { secret: g.secret, ate: desde + SEGREDO_ANTIGO_MS };
+    g.secret = novo;
+    await this.db.grupos.update(g.id, { secret: novo, secretAntigo: g.secretAntigo });
+    if (this.voz.atual?.grupo === g.id) await this.voz.sair();
+    this.desconectar(g);
+    this.conectar(g);
+    this.avisar();
   }
 
   /** Recria todas as salas (após mudar trackers/ICE). Sai da voz, se estiver. */
   async reconectar() {
     await this.voz.sair();
     for (const g of this.grupos.values()) {
-      g.sala?.destruir();
+      this.desconectar(g);
       this.conectar(g);
     }
     this.avisar();
@@ -478,8 +603,9 @@ export class App extends EventTarget {
       return nova;
     });
     g.entradas.push(e);
-    this.recalcular(g);
+    this.recalcular(g, [e]);
     g.sala?.difundir([e]);
+    g.salaAntiga?.difundir([e]);
     this.avisar();
     return e;
   }
@@ -496,7 +622,7 @@ export class App extends EventTarget {
       this.relogio.observar(e.hlc);
       g.entradas.push(e);
     }
-    this.recalcular(g);
+    this.recalcular(g, novas);
     this.avisarMensagens(g, novas);
     this.avisar();
   }
@@ -517,9 +643,13 @@ export class App extends EventTarget {
     }
   }
 
-  recalcular(g) {
-    // MVP: reconstrói tudo a cada mudança. Otimizar (aplicação incremental + snapshots) quando o log crescer.
-    g.estado = construirEstado(g.id, g.entradas);
+  /**
+   * Atualiza o estado do grupo. Com `novas` (as entradas que acabaram de chegar), tenta aplicá-las
+   * sobre o estado atual; se não der (ex.: entrada de membros, ou chegou fora de ordem), reprocessa o log.
+   */
+  recalcular(g, novas = null) {
+    g.estado = (novas && g.estado.pronto && avancarEstado(g.estado, novas)) || construirEstado(g.id, g.entradas);
+    this.agendarFotografia(g);
     const s = g.estado;
     const antes = g.meuStatus;
     g.meuStatus = s.pronto ? statusDe(s, this.eu) : null;
@@ -535,7 +665,7 @@ export class App extends EventTarget {
       // Também quando minha foto mudou enquanto este grupo estava fora de alcance.
       const meu = s.membros.get(this.eu);
       const fotoDesatualizada = !!this.foto && meu?.foto?.hash !== this.foto.hash;
-      if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && (!meu?.nome || fotoDesatualizada)) {
+      if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && (!meu?.nome || fotoDesatualizada || (this.ehNo && !meu?.no))) {
         g.perfilEnviado = true;
         this.emSegundoPlano(() => this.publicar(g.id, 'perfil.definir', this.dadosPerfil()));
       }
@@ -543,16 +673,39 @@ export class App extends EventTarget {
 
     if (g.precisaSync) this.emSegundoPlano(() => this.liberarSeSincronizado(g));
     g.sala?.reavaliar?.();
+    g.salaAntiga?.reavaliar?.();
+    // Um admin revogou o convite: troca para o segredo novo.
+    if (s.segredo && s.segredo !== g.secret && g.meuStatus === 'aceito') {
+      const novo = s.segredo;
+      this.emSegundoPlano(() => this.trocarSegredo(g, novo, lerHlc(s.segredoEm).ms));
+    }
     if (this.voz.atual?.grupo === g.id) this.voz.atualizar(); // ex.: um admin me silenciou na voz
     // Acabei de ser aceito: peço o histórico a todos (antes eu só via o meu pedido).
-    if (antes && antes !== 'aceito' && g.meuStatus === 'aceito') g.sala?.ressincronizar?.();
+    if (antes && antes !== 'aceito' && g.meuStatus === 'aceito') {
+      g.sala?.ressincronizar?.();
+      g.salaAntiga?.ressincronizar?.();
+    }
+  }
+
+  /** Salva uma fotografia do estado de grupos grandes, no máximo de tempos em tempos. */
+  agendarFotografia(g) {
+    if (g.entradas.length < FOTOGRAFIA_MIN || g.timerFoto) return;
+    g.timerFoto = setTimeout(() => {
+      g.timerFoto = null;
+      if (!this.grupos.has(g.id) || g.estado.total === g.fotoTotal || !g.estado.pronto) return;
+      const estado = g.estado;
+      this.db.fotos
+        .put({ g: g.id, estado })
+        .then(() => (g.fotoTotal = estado.total))
+        .catch((err) => console.debug('[app] fotografia', err?.message));
+    }, FOTOGRAFIA_ESPERA_MS);
   }
 
   // ---------- membros ----------
 
   /** Pede para entrar num grupo com aprovação (o pedido leva o apelido). */
   pedirEntrada(grupoId) {
-    return this.publicar(grupoId, 'membro.pedir', { nome: this.nome ?? '' });
+    return this.publicar(grupoId, 'membro.pedir', { nome: this.nome ?? '', ...(this.ehNo && { no: true }) });
   }
 
   /** Maior seq que conheço deste autor no grupo (o banimento descarta o que vier depois). */

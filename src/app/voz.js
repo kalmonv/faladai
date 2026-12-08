@@ -22,7 +22,11 @@
 // (supressor.js) antes de ser enviado; desligada, ou se o RNNoise não puder rodar,
 // usa a supressão nativa do navegador.
 
-import { criarFiltroRnnoise, suportaRnnoise, TAXA_RNNOISE } from './supressor.js';
+// O supressor (e as URLs do .wasm, que só o Vite resolve) é carregado sob demanda: assim este módulo
+// também carrega fora do navegador (o nó sempre ligado, em Node, importa o App inteiro).
+const TAXA_RNNOISE = 48000;
+const criarFiltroRnnoise = async (ctx, stream) => (await import('./supressor.js')).criarFiltroRnnoise(ctx, stream);
+const suportaRnnoise = () => typeof AudioWorkletNode !== 'undefined' && typeof WebAssembly === 'object';
 
 const TIPOS = ['audio', 'camera', 'tela'];
 const LIMIAR_FALA = 0.015; // RMS acima disso = falando (≈ -36 dB)

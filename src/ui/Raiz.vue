@@ -4,6 +4,7 @@ import { onBeforeUnmount, watch } from 'vue';
 import { usarApp, doApp } from './contexto.js';
 import { configuracoes, pedirTexto, tratarConvite } from './estado-ui.js';
 import TelaInicio from './inicio/TelaInicio.vue';
+import TelaDesbloqueio from './inicio/TelaDesbloqueio.vue';
 import Principal from './principal/Principal.vue';
 import Configuracoes from './config/Configuracoes.vue';
 import DialogoTexto from './comum/DialogoTexto.vue';
@@ -12,6 +13,7 @@ import MenuVoz from './comum/MenuVoz.vue';
 
 const { app } = usarApp();
 const temIdentidade = doApp(() => app.temIdentidade);
+const bloqueado = doApp(() => !!app.bloqueado);
 // Guardado antes de qualquer coisa: o link de convite do primeiro acesso é seguido depois do "Iniciar".
 const convite = /#convite=/.test(location.hash);
 
@@ -36,6 +38,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', aoMudarHash));
 
 <template>
   <Principal v-if="temIdentidade" />
+  <TelaDesbloqueio v-else-if="bloqueado" />
   <TelaInicio v-else :convite="convite" />
   <Configuracoes v-if="temIdentidade && configuracoes" />
   <DialogoTexto />
