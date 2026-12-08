@@ -1,0 +1,22 @@
+{
+  "name": "faladai",
+  "version": "0.1.0",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "dexie": "^4.4.7",
+    "peerlink": "github:kalmonv/peerlink"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
+    "vite": "^8.4.2",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  }
+}
