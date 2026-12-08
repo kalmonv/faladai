@@ -1,7 +1,7 @@
 <script setup>
 // Coluna 4: pedidos de entrada (admins), membros online/offline, banidos e a opção de aprovação (dono).
 import { computed } from 'vue';
-import { usarApp } from '../contexto.js';
+import { usarApp, doApp } from '../contexto.js';
 import { membrosPorStatus, podeModerar } from '../../core/estado.js';
 import { agir, nomeNoGrupo } from '../util.js';
 import Avatar from '../comum/Avatar.vue';
@@ -69,6 +69,14 @@ const secoes = computed(() => {
   return { lista, souDono, aprovacao: est.aprovacao };
 });
 
+// Quem está comigo no canal de voz deste grupo: chave pública -> chave de voz ('eu' ou peerId),
+// para o anel verde de quem está falando. (Só ouvimos o canal em que estamos.)
+const chaveVoz = doApp(() => {
+  const v = app.voz.atual;
+  if (!v || v.grupo !== props.g?.id) return new Map();
+  return new Map(app.participantesVoz(v.grupo, v.canal).map((p) => [p.autor, p.chave]));
+});
+
 const selo = (mb) => (mb.pub === estado.value.dono ? ' 👑' : mb.cargo === 'admin' ? ' 🛡' : '');
 
 async function mudarAprovacao(ev) {
@@ -90,7 +98,7 @@ async function mudarAprovacao(ev) {
           :class="it.tipo === 'offline' ? 'opacity-40 hover:opacity-80' : ''"
           :title="it.mb.pub"
         >
-          <Avatar :pub="it.mb.pub" :nome="nome(it.mb.pub)" tamanho="size-8 text-xs" />
+          <Avatar :pub="it.mb.pub" :nome="nome(it.mb.pub)" :falante="chaveVoz.get(it.mb.pub) ?? null" tamanho="size-8 text-xs" />
           <span class="reticencias flex-1">{{ nome(it.mb.pub) + selo(it.mb) }}</span>
           <span
             v-if="it.acoes.length"

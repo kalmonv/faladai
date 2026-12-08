@@ -8,9 +8,9 @@
 //   (O peerlink já garante, com o `secret`, que só quem tem o convite conecta e que não há intermediário.)
 //
 // Depois da prova (o que cada um recebe depende de core/acesso.js):
-//   { t: 'ola', voz, camera, tela, semMic } — meu estado de voz (presença)
-//   { t: 'voz', canal, camera, tela, semMic }      — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei
-//                                                    câmera ou tela; semMic = estou só ouvindo
+//   { t: 'ola', voz, camera, tela, semMic, mudo, surdo } — meu estado de voz (presença)
+//   { t: 'voz', canal, camera, tela, semMic, mudo, surdo } — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei
+//                                                    câmera ou tela, mutei/ensurdeci; semMic = estou só ouvindo
 //   { t: 'resumo', r }            — o que tenho do log (ver core/sync.js)
 //   { t: 'entradas', e: [...] }   — entradas do log
 //   { t: 'pedir-arquivo', hash }  — pede um anexo; resposta { ok } e, se ok, o arquivo chega via sendFile
@@ -64,7 +64,8 @@ async function tipoDeConexao(peer) {
 
 function estadoVoz(canal, d) {
   const voz = typeof canal === 'string' ? canal : null;
-  return { voz, camera: !!voz && d.camera === true, tela: !!voz && d.tela === true, semMic: !!voz && d.semMic === true };
+  const sim = (v) => !!voz && v === true;
+  return { voz, camera: sim(d.camera), tela: sim(d.tela), semMic: sim(d.semMic), mudo: sim(d.mudo), surdo: sim(d.surdo) };
 }
 
 export class Sala extends EventTarget {
@@ -84,8 +85,8 @@ export class Sala extends EventTarget {
     Object.assign(this, o);
     this.politica ??= () => ABERTO;
     this.auth = new Map(); // peerId -> { nonce, autor (null até provar), completo }
-    this.presenca = new Map(); // peerId -> { autor, voz, camera, tela, semMic }
-    this.minhaVoz = { canal: null, camera: false, tela: false, semMic: false };
+    this.presenca = new Map(); // peerId -> { autor, voz, camera, tela, semMic, mudo, surdo }
+    this.minhaVoz = { canal: null, camera: false, tela: false, semMic: false, mudo: false, surdo: false };
     this.downloads = new Map(); // hash -> { resolve, reject, aoProgresso }
     this.pl = null;
     this.timer = null;
@@ -168,8 +169,8 @@ export class Sala extends EventTarget {
 
   /** Minha presença de voz (só para membros aceitos). */
   enviarOla(peer) {
-    const { canal, camera, tela, semMic } = this.minhaVoz;
-    this.enviar(peer, { t: 'ola', voz: canal, camera, tela, semMic });
+    const { canal, camera, tela, semMic, mudo, surdo } = this.minhaVoz;
+    this.enviar(peer, { t: 'ola', voz: canal, camera, tela, semMic, mudo, surdo });
   }
 
   /**
@@ -335,18 +336,19 @@ export class Sala extends EventTarget {
 
   // ---------- voz ----------
 
-  anunciarVoz(canal, { camera = false, tela = false, semMic = false } = {}) {
-    this.minhaVoz = { canal, camera: !!canal && camera, tela: !!canal && tela, semMic: !!canal && semMic };
+  anunciarVoz(canal, { camera = false, tela = false, semMic = false, mudo = false, surdo = false } = {}) {
+    const so = (v) => !!canal && !!v;
+    this.minhaVoz = { canal, camera: so(camera), tela: so(tela), semMic: so(semMic), mudo: so(mudo), surdo: so(surdo) };
     const msg = { t: 'voz', ...this.minhaVoz };
     if (this.pl) for (const peer of this.pl.peers.values()) if (this.auth.get(peer.id)?.completo) this.enviar(peer, msg);
     this.mudou();
   }
 
-  /** [{ peerId, autor, camera, tela, semMic }] dos membros aceitos que estão no canal de voz. */
+  /** [{ peerId, autor, camera, tela, semMic, mudo, surdo }] dos membros aceitos que estão no canal de voz. */
   participantesVoz(canal) {
     return [...this.presenca]
       .filter(([peerId, p]) => p.voz === canal && this.auth.get(peerId)?.completo)
-      .map(([peerId, p]) => ({ peerId, autor: p.autor, camera: p.camera, tela: p.tela, semMic: p.semMic }));
+      .map(([peerId, p]) => ({ peerId, autor: p.autor, camera: p.camera, tela: p.tela, semMic: p.semMic, mudo: p.mudo, surdo: p.surdo }));
   }
 
   enviarMidia(peerId, stream, meta) {

@@ -82,13 +82,13 @@ describe('Sala: presença de voz', () => {
     const p2 = await conectar(sala, enviados, 'p2', bia);
     await sala.tratar(p1, msg({ t: 'ola', autor: 'MENTIRA', voz: 'sala', camera: true, tela: false }));
     await sala.tratar(p2, msg({ t: 'ola', voz: null }));
-    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p1', autor: ana.pub, camera: true, tela: false, semMic: false }]);
+    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p1', autor: ana.pub, camera: true, tela: false, semMic: false, mudo: false, surdo: false }]);
 
     await sala.tratar(p2, msg({ t: 'voz', canal: 'sala', tela: true }));
     await sala.tratar(p1, msg({ t: 'voz', canal: 'sala', camera: false }));
     expect(sala.participantesVoz('sala')).toEqual([
-      { peerId: 'p1', autor: ana.pub, camera: false, tela: false, semMic: false },
-      { peerId: 'p2', autor: bia.pub, camera: false, tela: true, semMic: false },
+      { peerId: 'p1', autor: ana.pub, camera: false, tela: false, semMic: false, mudo: false, surdo: false },
+      { peerId: 'p2', autor: bia.pub, camera: false, tela: true, semMic: false, mudo: false, surdo: false },
     ]);
   });
 
@@ -98,7 +98,7 @@ describe('Sala: presença de voz', () => {
     const p2 = await conectar(sala, enviados, 'p2', await chaves());
     await sala.tratar(p1, msg({ t: 'ola', voz: null, camera: true }));
     await sala.tratar(p2, msg({ t: 'ola', voz: 'sala', camera: 'sim' }));
-    expect(sala.presenca.get('p1')).toMatchObject({ voz: null, camera: false, tela: false, semMic: false });
+    expect(sala.presenca.get('p1')).toMatchObject({ voz: null, camera: false, tela: false, semMic: false, mudo: false, surdo: false });
     expect(sala.presenca.get('p2').camera).toBe(false);
   });
 
@@ -112,9 +112,31 @@ describe('Sala: presença de voz', () => {
   it('anunciarVoz guarda o próprio estado (zerado ao sair do canal)', async () => {
     const { sala } = await novaSala();
     sala.anunciarVoz('sala', { camera: true, tela: true });
-    expect(sala.minhaVoz).toEqual({ canal: 'sala', camera: true, tela: true, semMic: false });
+    expect(sala.minhaVoz).toEqual({ canal: 'sala', camera: true, tela: true, semMic: false, mudo: false, surdo: false });
     sala.anunciarVoz(null, { camera: true });
-    expect(sala.minhaVoz).toEqual({ canal: null, camera: false, tela: false, semMic: false });
+    expect(sala.minhaVoz).toEqual({ canal: null, camera: false, tela: false, semMic: false, mudo: false, surdo: false });
+  });
+
+  it('mudo e ensurdecido de cada peer (só true conta; zerados fora de canal)', async () => {
+    const { sala, enviados } = await novaSala();
+    const ana = await chaves();
+    const bia = await chaves();
+    const p1 = await conectar(sala, enviados, 'p1', ana);
+    const p2 = await conectar(sala, enviados, 'p2', bia);
+    await sala.tratar(p1, msg({ t: 'ola', voz: 'sala', mudo: true }));
+    await sala.tratar(p2, msg({ t: 'ola', voz: 'sala', mudo: 'sim', surdo: true }));
+    expect(sala.participantesVoz('sala')).toMatchObject([
+      { peerId: 'p1', mudo: true, surdo: false },
+      { peerId: 'p2', mudo: false, surdo: true },
+    ]);
+
+    await sala.tratar(p1, msg({ t: 'voz', canal: 'sala' })); // desmutou
+    expect(sala.presenca.get('p1')).toMatchObject({ mudo: false });
+    await sala.tratar(p2, msg({ t: 'voz', canal: null, surdo: true })); // saiu do canal
+    expect(sala.presenca.get('p2')).toMatchObject({ voz: null, surdo: false });
+
+    sala.anunciarVoz('sala', { mudo: true, surdo: true });
+    expect(sala.minhaVoz).toMatchObject({ mudo: true, surdo: true });
   });
 });
 

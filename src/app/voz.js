@@ -17,6 +17,8 @@ import { criarFiltroRnnoise, suportaRnnoise, TAXA_RNNOISE } from './supressor.js
 const TIPOS = ['audio', 'camera', 'tela'];
 const LIMIAR_FALA = 0.015; // RMS acima disso = falando
 const INTERVALO_MEDICAO_MS = 120;
+// Continua "falando" por este tempo depois do último som: sem isso o anel verde pisca entre as sílabas.
+const SEGURAR_FALA_MS = 400;
 
 const CAMERA = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
 const TELA = { frameRate: { ideal: 15, max: 30 } };
@@ -82,6 +84,7 @@ export class Voz extends EventTarget {
     this.ctx = null;
     this.medidores = new Map(); // 'eu' | peerId -> AnalyserNode
     this.falando = new Set();
+    this.ultimaFala = new Map(); // chave -> quando passou do limiar de volume pela última vez (ms)
     this.timer = null;
     this.sala = null;
     this.aoMudarSala = () => this.reconciliar();
@@ -152,6 +155,7 @@ export class Voz extends EventTarget {
     clearInterval(this.timer);
     this.medidores.clear();
     this.falando.clear();
+    this.ultimaFala.clear();
     this.flags.clear();
     await this.ctx?.close().catch(() => {});
     this.ctx = this.sala = this.atual = null;
@@ -324,7 +328,13 @@ export class Voz extends EventTarget {
   }
 
   anunciar() {
-    this.sala.anunciarVoz(this.atual.canal, { camera: this.camera, tela: this.tela, semMic: this.semMicrofone });
+    this.sala.anunciarVoz(this.atual.canal, {
+      camera: this.camera,
+      tela: this.tela,
+      semMic: this.semMicrofone,
+      mudo: this.mudo,
+      surdo: this.surdo,
+    });
   }
 
   // ---------- sincronização com os participantes ----------
@@ -433,6 +443,7 @@ export class Voz extends EventTarget {
     if (this.semMicrofone) return;
     this.mudo = !this.mudo;
     this.aplicarMudo();
+    if (this.atual) this.anunciar(); // os outros veem o ícone de mudo
     this.mudou();
   }
 
@@ -441,6 +452,7 @@ export class Voz extends EventTarget {
     this.surdo = !this.surdo;
     for (const { audio } of this.recebidos.values()) if (audio) audio.muted = this.surdo;
     this.aplicarMudo();
+    if (this.atual) this.anunciar(); // os outros veem o ícone de ensurdecido
     this.mudou();
   }
 
@@ -460,15 +472,21 @@ export class Voz extends EventTarget {
     this.medidores.set(chave, analisador);
   }
 
-  atualizarFala() {
+  /** Chamada a cada INTERVALO_MEDICAO_MS: quem passou do limiar de volume (ou passou há pouco) está falando. */
+  atualizarFala(agoraMs = Date.now()) {
     const buf = new Float32Array(512);
     const agora = new Set();
     for (const [chave, analisador] of this.medidores) {
-      if (chave === 'eu' && (this.mudo || this.surdo)) continue;
+      // Mudo ou ensurdecido: o próprio microfone não acende (nem o resto de som de antes de mutar).
+      if (chave === 'eu' && (this.mudo || this.surdo)) {
+        this.ultimaFala.delete(chave);
+        continue;
+      }
       analisador.getFloatTimeDomainData(buf);
       let soma = 0;
       for (const v of buf) soma += v * v;
-      if (Math.sqrt(soma / buf.length) > LIMIAR_FALA) agora.add(chave);
+      if (Math.sqrt(soma / buf.length) > LIMIAR_FALA) this.ultimaFala.set(chave, agoraMs);
+      if (agoraMs - (this.ultimaFala.get(chave) ?? -Infinity) < SEGURAR_FALA_MS) agora.add(chave);
     }
     const mudouFala = agora.size !== this.falando.size || [...agora].some((k) => !this.falando.has(k));
     if (mudouFala) {

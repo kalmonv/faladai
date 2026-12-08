@@ -101,11 +101,10 @@ const canalClasse = (ativo) => [canalBase, ativo ? 'bg-fundo-3 text-white' : 'te
             <span class="reticencias flex-1">{{ nomeNoGrupo(estado, p.autor) }}</span>
             <span v-if="p.tela" title="Compartilhando a tela">🖥</span>
             <span v-if="p.camera" title="Câmera ligada">📷</span>
-            <span v-if="p.semMic" title="Sem microfone (só ouvindo)">👂</span>
-            <template v-else-if="p.chave === 'eu'">
-              <span v-if="voz.surdo" title="Ensurdecido">🔕</span>
-              <span v-else-if="voz.mudo" title="Mudo">🔇</span>
-            </template>
+            <!-- Ensurdecer também silencia o microfone: mostra só o 🔕. -->
+            <span v-if="p.surdo" title="Ensurdecido (não está ouvindo)">🔕</span>
+            <span v-else-if="p.semMic" title="Sem microfone (só ouvindo)">👂</span>
+            <span v-else-if="p.mudo" title="Mudo">🔇</span>
           </div>
         </template>
       </div>
@@ -116,7 +115,7 @@ const canalClasse = (ativo) => [canalBase, ativo ? 'bg-fundo-3 text-white' : 'te
 
     <!-- Rodapé sempre visível: dá acesso às configurações mesmo sem grupo. -->
     <div class="flex items-center gap-2 bg-rodape px-2 py-2">
-      <Avatar :pub="voz.eu" :nome="voz.nome" tamanho="size-8 text-xs" />
+      <Avatar :pub="voz.eu" :nome="voz.nome" falante="eu" tamanho="size-8 text-xs" />
       <div class="min-w-0 flex-1">
         <div class="truncate text-sm font-semibold">{{ voz.nome }}</div>
         <div class="truncate text-xs text-texto-fraco">{{ g ? `${g.conectados} peer(s) conectado(s)` : 'Sem grupo' }}</div>

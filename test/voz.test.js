@@ -110,7 +110,7 @@ describe('Voz sem microfone', () => {
     expect(voz.atual).toEqual({ grupo: 'g', canal: 'sala' });
     expect(voz.semMicrofone).toBe(true);
     expect(voz.motivoSemMic).toBe('NotFoundError');
-    expect(sala.anuncios.at(-1)).toEqual({ canal: 'sala', camera: false, tela: false, semMic: true });
+    expect(sala.anuncios.at(-1)).toEqual({ canal: 'sala', camera: false, tela: false, semMic: true, mudo: false, surdo: false });
     expect(sala.enviados).toEqual([]); // nada de áudio para enviar
   });
 
@@ -150,7 +150,7 @@ describe('Voz sem microfone', () => {
     expect(voz.semMicrofone).toBe(false);
     expect(voz.motivoSemMic).toBeNull();
     expect(voz.atual).toEqual({ grupo: 'g', canal: 'sala' });
-    expect(sala.anuncios.at(-1)).toEqual({ canal: 'sala', camera: false, tela: false, semMic: false });
+    expect(sala.anuncios.at(-1)).toEqual({ canal: 'sala', camera: false, tela: false, semMic: false, mudo: false, surdo: false });
     expect(sala.enviados).toEqual([{ peerId: 'p1', tipo: 'audio' }]);
   });
 
@@ -170,6 +170,77 @@ describe('Voz sem microfone', () => {
     await voz.entrar('g', 'sala');
     expect(voz.semMicrofone).toBe(false);
     expect(sala.enviados).toEqual([{ peerId: 'p1', tipo: 'audio' }]);
+  });
+});
+
+describe('Voz: mudo e ensurdecido aparecem para os outros', () => {
+  it('mutar e ensurdecer no canal atualizam a presença anunciada', async () => {
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+
+    voz.alternarMudo();
+    expect(sala.anuncios.at(-1)).toMatchObject({ canal: 'sala', mudo: true, surdo: false });
+    voz.alternarSurdo();
+    expect(sala.anuncios.at(-1)).toMatchObject({ mudo: true, surdo: true });
+    voz.alternarMudo();
+    voz.alternarSurdo();
+    expect(sala.anuncios.at(-1)).toMatchObject({ mudo: false, surdo: false });
+  });
+
+  it('quem entra já mudo é anunciado como mudo; fora de canal nada é anunciado', async () => {
+    voz.alternarMudo();
+    expect(sala.anuncios).toEqual([]);
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(sala.anuncios.at(-1)).toMatchObject({ canal: 'sala', mudo: true });
+  });
+});
+
+describe('Voz: indicador de quem está falando', () => {
+  /** Analisador falso com volume ajustável (RMS = nivel). */
+  const medidor = (nivel = 0) => ({ nivel, getFloatTimeDomainData(buf) { buf.fill(this.nivel); } });
+
+  it('acende para quem passa do limiar e avisa só quando muda', () => {
+    const eu = medidor(0.2);
+    const ana = medidor(0);
+    voz.medidores.set('eu', eu).set('p1', ana);
+    const avisos = vi.fn();
+    voz.addEventListener('falando', avisos);
+
+    voz.atualizarFala(1000);
+    expect([...voz.falando]).toEqual(['eu']);
+    voz.atualizarFala(1100); // nada mudou: sem aviso
+    expect(avisos).toHaveBeenCalledTimes(1);
+
+    ana.nivel = 0.2;
+    voz.atualizarFala(1200);
+    expect(voz.falando).toEqual(new Set(['eu', 'p1']));
+    expect(avisos).toHaveBeenCalledTimes(2);
+  });
+
+  it('segura o anel por um instante entre as sílabas e depois apaga', () => {
+    const ana = medidor(0.2);
+    voz.medidores.set('p1', ana);
+    voz.atualizarFala(1000);
+    ana.nivel = 0;
+    voz.atualizarFala(1120);
+    voz.atualizarFala(1240);
+    expect(voz.falando.has('p1')).toBe(true); // pausa curta: continua aceso
+    voz.atualizarFala(1500);
+    expect(voz.falando.has('p1')).toBe(false);
+  });
+
+  it('mudo ou ensurdecido: o próprio microfone não acende, nem pelo som de antes de mutar', () => {
+    voz.medidores.set('eu', medidor(0.2));
+    voz.atualizarFala(1000);
+    expect(voz.falando.has('eu')).toBe(true);
+    voz.mudo = true;
+    voz.atualizarFala(1050);
+    expect(voz.falando.has('eu')).toBe(false);
+    voz.mudo = false;
+    voz.surdo = true;
+    voz.atualizarFala(1100);
+    expect(voz.falando.has('eu')).toBe(false);
   });
 });
 

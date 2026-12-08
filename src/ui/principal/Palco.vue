@@ -31,6 +31,7 @@ const quadros = doApp(() => {
       falante: p.chave,
       autor: p.autor,
       texto: rotulo(p.chave),
+      status: p.surdo ? '🔕' : p.semMic ? '👂' : p.mudo ? '🔇' : '',
     };
   });
   return [...telas, ...pessoas];
@@ -62,10 +63,17 @@ const telaCheia = (ev) => ev.currentTarget.requestFullscreen?.();
       @dblclick="telaCheia"
     >
       <VideoStream v-if="q.stream" :stream="q.stream" :espelho="q.espelho" />
-      <div v-else class="grid size-18 place-items-center rounded-full text-2xl font-semibold text-white" :style="{ background: corDe(q.autor) }">
+      <div
+        v-else
+        class="grid size-18 place-items-center rounded-full text-2xl font-semibold text-white transition-shadow"
+        :class="q.falante && falando.has(q.falante) && 'shadow-[0_0_0_3px_var(--color-fundo-0),0_0_0_6px_var(--color-sucesso)]'"
+        :style="{ background: corDe(q.autor) }"
+      >
         {{ iniciais(q.texto) }}
       </div>
-      <div class="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded bg-black/65 px-2 py-0.5 text-[13px]">{{ q.texto }}</div>
+      <div class="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded bg-black/65 px-2 py-0.5 text-[13px]">
+        <span v-if="q.status" class="mr-1">{{ q.status }}</span>{{ q.texto }}
+      </div>
     </div>
   </section>
 </template>
