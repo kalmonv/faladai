@@ -1,0 +1,96 @@
+<script setup>
+// Painel da voz conectada: canal, sair, aviso de "só ouvindo" e botões de câmera, tela e supressão de ruído.
+import { usarApp, doApp } from '../contexto.js';
+import { explicarErroMic } from '../util.js';
+
+const { app } = usarApp();
+
+const v = doApp(() => {
+  const voz = app.voz;
+  const g = app.grupo(voz.atual?.grupo);
+  // Ligada mas sem conseguir filtrar (navegador sem suporte, falha ao carregar...): avisa e usa a nativa.
+  const falhou = voz.supressaoAvancada && !voz.filtroAtivo && !!voz.microfone;
+  return {
+    local: `${g?.estado.canais.get(voz.atual?.canal)?.nome ?? '?'} / ${g?.estado.nome ?? '?'}`,
+    semMic: voz.semMicrofone,
+    motivo: explicarErroMic(voz.motivoSemMic),
+    camera: voz.camera,
+    tela: voz.tela,
+    supressao: voz.supressaoAvancada,
+    falhou,
+    tituloSupressao: !voz.supressaoAvancada
+      ? 'Supressão de ruído avançada (IA/RNNoise): desligada — usando a do navegador. Clique para ligar.'
+      : falhou
+        ? `Supressão avançada indisponível (${voz.erroFiltro ?? 'erro'}) — usando a do navegador.`
+        : 'Supressão de ruído avançada (IA/RNNoise): ligada. Remove teclado, ventilador e barulho de fundo. Clique para desligar.',
+  };
+});
+
+async function usarMidia(fn, oque) {
+  try {
+    await fn();
+  } catch (err) {
+    // Cancelar o seletor de tela também gera NotAllowedError: não é erro para o usuário.
+    if (err.name === 'NotAllowedError' && oque === 'tela') return;
+    alert(err.name === 'NotAllowedError' ? `Permissão de ${oque} negada.` : `Não foi possível usar a ${oque}: ${err.message}`);
+  }
+}
+
+async function tentarMicrofone() {
+  try {
+    await app.voz.tentarMicrofone();
+  } catch (err) {
+    alert(explicarErroMic(err.name));
+  }
+}
+
+async function alternarSupressao() {
+  try {
+    await app.voz.alternarSupressao();
+  } catch (err) {
+    alert(`Não foi possível trocar a supressão de ruído: ${err.message}`);
+  }
+}
+
+const botao = (ligado, alerta = false) => [
+  'flex-1 rounded px-1 py-1.5 text-[13px]',
+  alerta ? 'bg-alerta/20 text-alerta' : ligado ? 'bg-sucesso text-white' : 'bg-fundo-3 hover:bg-fundo-4',
+];
+</script>
+
+<template>
+  <div class="border-b border-fundo-1 bg-rodape px-3 py-2">
+    <div class="flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="text-sm font-semibold text-sucesso">Voz conectada</div>
+        <div class="truncate text-xs text-texto-fraco">{{ v.local }}</div>
+      </div>
+      <button type="button" class="text-lg text-perigo hover:text-white" title="Desconectar" @click="app.voz.sair()">✆</button>
+    </div>
+    <div v-if="v.semMic" class="mt-2 flex items-center gap-2 rounded bg-alerta/10 px-2 py-1.5 text-xs text-alerta">
+      <span class="flex-1" :title="v.motivo">👂 Só ouvindo — sem microfone</span>
+      <button type="button" class="btn btn-xs flex-none" @click="tentarMicrofone">Tentar de novo</button>
+    </div>
+    <div class="mt-2 flex gap-1.5">
+      <button
+        type="button"
+        :class="botao(v.camera)"
+        :title="v.camera ? 'Desligar câmera' : 'Ligar câmera'"
+        @click="usarMidia(() => app.voz.alternarCamera(), 'câmera')"
+      >
+        📷 Câmera
+      </button>
+      <button
+        type="button"
+        :class="botao(v.tela)"
+        :title="v.tela ? 'Parar de compartilhar' : 'Compartilhar tela'"
+        @click="usarMidia(() => app.voz.alternarTela(), 'tela')"
+      >
+        🖥 Tela
+      </button>
+      <button type="button" :class="botao(v.supressao, v.falhou)" :title="v.tituloSupressao" @click="alternarSupressao">
+        {{ v.falhou ? '⚠ Ruído' : '✨ Ruído' }}
+      </button>
+    </div>
+  </div>
+</template>

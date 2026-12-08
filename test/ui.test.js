@@ -1,0 +1,122 @@
+// Fumaça da interface: renderiza as telas (no servidor, sem navegador) com um App de verdade,
+// para pegar erros de template e de dados (propriedade inexistente, função que não existe...).
+// Não testa interação nem layout.
+
+import { describe, it, expect, beforeAll } from 'vitest';
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { App } from '../src/app/app.js';
+import { canaisVisiveis } from '../src/core/estado.js';
+
+// O mínimo de navegador que os componentes tocam ao montar.
+const nada = () => {};
+globalThis.window ??= { addEventListener: nada, removeEventListener: nada };
+globalThis.document ??= { addEventListener: nada, removeEventListener: nada };
+globalThis.location ??= { hash: '', pathname: '/', search: '', origin: 'http://localhost' };
+
+/** Sala que não conecta a ninguém. */
+class SalaMuda extends EventTarget {
+  constructor(o) {
+    super();
+    Object.assign(this, o);
+    this.conectados = 0;
+    this.online = new Set();
+    this.trackers = [];
+    this.trackersOk = new Set();
+  }
+  async iniciar() {}
+  destruir() {}
+  difundir() {}
+  reavaliar() {}
+  ressincronizar() {}
+  participantesVoz() {
+    return [];
+  }
+  anunciarVoz() {}
+  async diagnostico() {
+    return [];
+  }
+}
+
+let n = 0;
+async function novoApp() {
+  const app = new App({ perfil: `ui-${++n}`, criarSala: (o) => new SalaMuda(o) });
+  await app.iniciar();
+  return app;
+}
+
+let ui;
+beforeAll(async () => {
+  ui = {
+    contexto: await import('../src/ui/contexto.js'),
+    estado: await import('../src/ui/estado-ui.js'),
+    Raiz: (await import('../src/ui/Raiz.vue')).default,
+  };
+});
+
+async function render(app) {
+  const vue = createSSRApp(ui.Raiz);
+  ui.contexto.proverApp(vue, app);
+  const avisos = [];
+  vue.config.warnHandler = (msg) => avisos.push(msg);
+  vue.config.errorHandler = (err) => {
+    throw err;
+  };
+  const html = await renderToString(vue);
+  expect(avisos).toEqual([]);
+  return html;
+}
+
+describe('interface (fumaça)', () => {
+  it('primeiro acesso mostra a tela de início', async () => {
+    const app = await novoApp();
+    const html = await render(app);
+    expect(html).toContain('Como quer ser chamado?');
+    expect(html).toContain('Restaurar backup');
+  });
+
+  it('sem grupos mostra o app com o rodapé', async () => {
+    const app = await novoApp();
+    await app.criarIdentidade('Ana');
+    ui.estado.selecionar(null);
+    const html = await render(app);
+    expect(html).toContain('Crie um grupo ou entre com um convite.');
+    expect(html).toContain('Ana');
+  });
+
+  it('grupo com mensagens, resposta, reação e anexo', async () => {
+    const app = await novoApp();
+    await app.criarIdentidade('Ana');
+    const id = await app.criarGrupo('Turma');
+    const canal = canaisVisiveis(app.grupo(id).estado, 'texto')[0].id;
+    await app.enviarMensagem(id, canal, 'olá, mundo');
+    const m = app.grupo(id).estado.mensagens.get(canal)[0];
+    await app.alternarReacao(id, m.id, '👍');
+    await app.enviarMensagem(id, canal, 'respondendo', {
+      respondeA: m.id,
+      arquivos: [new File(['abc'], 'nota.txt', { type: 'text/plain' })],
+    });
+    ui.estado.selecionar(id, canal);
+    const html = await render(app);
+    for (const t of ['Turma', 'olá, mundo', 'respondendo', '👍', 'nota.txt', 'Copiar convite', 'ONLINE', 'Aprovar novos membros']) {
+      expect(html).toContain(t);
+    }
+  });
+
+  it('cada seção das configurações', async () => {
+    const app = await novoApp();
+    await app.criarIdentidade('Ana');
+    await app.criarGrupo('Turma');
+    for (const [secao, texto] of [
+      ['perfil', 'Sua identidade'],
+      ['backup', 'Backup completo (arquivo)'],
+      ['voz', 'Supressão de ruído'],
+      ['conexao', 'Trackers'],
+      ['armazenamento', 'Download automático'],
+    ]) {
+      ui.estado.abrirConfiguracoes(secao);
+      expect(await render(app)).toContain(texto);
+    }
+    ui.estado.configuracoes.value = null;
+  });
+});

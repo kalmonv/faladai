@@ -1,0 +1,124 @@
+<script setup>
+// Coluna 4: pedidos de entrada (admins), membros online/offline, banidos e a opção de aprovação (dono).
+import { computed } from 'vue';
+import { usarApp } from '../contexto.js';
+import { membrosPorStatus, podeModerar } from '../../core/estado.js';
+import { agir, nomeNoGrupo } from '../util.js';
+import Avatar from '../comum/Avatar.vue';
+
+const props = defineProps({ g: { type: Object, default: null } });
+const { app } = usarApp();
+
+const visivel = computed(() => !!props.g?.estado.pronto && props.g.meuStatus === 'aceito');
+const estado = computed(() => props.g?.estado);
+const nome = (pub) => nomeNoGrupo(estado.value, pub);
+
+const secoes = computed(() => {
+  if (!visivel.value) return null;
+  const { id, online, souAdmin } = props.g;
+  const est = estado.value;
+  const grupos = membrosPorStatus(est);
+  const souDono = est.dono === app.eu;
+  const estaOnline = (pub) => pub === app.eu || online.has(pub);
+  const acao = (icone, titulo, fn, pergunta) => ({ icone, titulo, rodar: () => agir(fn, pergunta) });
+
+  // Ações sobre membros aceitos: banir (admins) e cargos (dono).
+  const acoesMembro = (mb) => {
+    if (!podeModerar(est, app.eu, mb.pub)) return [];
+    const n = nome(mb.pub);
+    return [
+      souDono && mb.cargo !== 'admin' &&
+        acao('🛡', 'Tornar admin', () => app.definirCargo(id, mb.pub, 'admin'), `Tornar ${n} admin? Admins aceitam, recusam e banem membros.`),
+      souDono && mb.cargo === 'admin' && acao('↓', 'Remover admin', () => app.definirCargo(id, mb.pub, 'membro')),
+      acao('⛔', 'Banir', () => app.banirMembro(id, mb.pub), `Banir ${n}? A pessoa é desconectada e nada do que ela publicar depois vale.`),
+    ].filter(Boolean);
+  };
+
+  const item = (mb, acoes, tipo) => ({ mb, acoes, tipo });
+  const on = grupos.aceito.filter((m) => estaOnline(m.pub));
+  const off = grupos.aceito.filter((m) => !estaOnline(m.pub));
+  const lista = [];
+  if (souAdmin && grupos.pendente.length) {
+    lista.push({
+      titulo: `PEDIDOS — ${grupos.pendente.length}`,
+      destaque: true,
+      itens: grupos.pendente.map((mb) =>
+        item(
+          mb,
+          [
+            acao('✓', 'Aceitar', () => app.aceitarMembro(id, mb.pub)),
+            acao('✕', 'Recusar (pode pedir de novo)', () => app.recusarMembro(id, mb.pub)),
+            acao('⛔', 'Banir', () => app.banirMembro(id, mb.pub), `Banir ${nome(mb.pub)}? Não poderá pedir para entrar de novo.`),
+          ],
+          'pedido',
+        ),
+      ),
+    });
+  }
+  lista.push({ titulo: `ONLINE — ${on.length}`, itens: on.map((mb) => item(mb, acoesMembro(mb), 'online')) });
+  if (off.length) lista.push({ titulo: `OFFLINE — ${off.length}`, itens: off.map((mb) => item(mb, acoesMembro(mb), 'offline')) });
+  if (souAdmin && grupos.banido.length) {
+    const pergunta = est.aprovacao ? 'Desbanir? A pessoa poderá pedir para entrar de novo.' : 'Desbanir? A pessoa volta a participar.';
+    lista.push({
+      titulo: `BANIDOS — ${grupos.banido.length}`,
+      itens: grupos.banido.map((mb) =>
+        item(mb, podeModerar(est, app.eu, mb.pub) ? [acao('↺', 'Desbanir', () => app.desbanirMembro(id, mb.pub), pergunta)] : [], 'banido'),
+      ),
+    });
+  }
+  return { lista, souDono, aprovacao: est.aprovacao };
+});
+
+const selo = (mb) => (mb.pub === estado.value.dono ? ' 👑' : mb.cargo === 'admin' ? ' 🛡' : '');
+
+async function mudarAprovacao(ev) {
+  const c = ev.target;
+  await agir(() => app.definirAprovacao(props.g.id, c.checked));
+  c.checked = estado.value.aprovacao; // volta se falhou
+}
+</script>
+
+<template>
+  <aside class="overflow-y-auto bg-fundo-1 pb-4">
+    <template v-if="secoes">
+      <template v-for="s in secoes.lista" :key="s.titulo">
+        <div class="px-4 pt-4 pb-1 text-xs font-bold" :class="s.destaque ? 'text-alerta' : 'text-texto-fraco'">{{ s.titulo }}</div>
+        <div
+          v-for="it in s.itens"
+          :key="it.mb.pub"
+          class="group flex items-center gap-2.5 px-4 py-1.5"
+          :class="it.tipo === 'offline' ? 'opacity-40 hover:opacity-80' : ''"
+          :title="it.mb.pub"
+        >
+          <Avatar :pub="it.mb.pub" :nome="nome(it.mb.pub)" tamanho="size-8 text-xs" />
+          <span class="reticencias flex-1">{{ nome(it.mb.pub) + selo(it.mb) }}</span>
+          <span
+            v-if="it.acoes.length"
+            class="gap-0.5"
+            :class="it.tipo === 'pedido' ? 'flex' : 'hidden group-focus-within:flex group-hover:flex toque:flex'"
+          >
+            <button
+              v-for="a in it.acoes"
+              :key="a.titulo"
+              type="button"
+              class="mini rounded text-sm hover:bg-fundo-3 toque:px-2 toque:py-1.5"
+              :title="a.titulo"
+              @click="a.rodar()"
+            >
+              {{ a.icone }}
+            </button>
+          </span>
+        </div>
+      </template>
+
+      <label
+        v-if="secoes.souDono"
+        class="m-4 flex cursor-pointer items-center gap-2 text-[13px] text-texto-fraco"
+        title="Quem entrar pelo convite precisa ser aceito por um admin"
+      >
+        <input type="checkbox" class="accent-destaque" :checked="secoes.aprovacao" @change="mudarAprovacao" />
+        <span>Aprovar novos membros</span>
+      </label>
+    </template>
+  </aside>
+</template>

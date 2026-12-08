@@ -43,12 +43,147 @@ export function estadoVazio(grupoId) {
     pronto: false, // false até a entrada de criação chegar
     nome: null,
     dono: null,
+    aprovacao: false, // true = quem entra precisa ser aceito por um admin
+    abertoDesde: '', // hlc a partir do qual o grupo voltou a ser aberto
     canais: new Map(), // id -> { id, nome, tipo: 'texto'|'voz', apagado }
     mensagens: new Map(), // canalId -> [mensagem]
     msgPorId: new Map(),
-    membros: new Map(), // pub -> { pub, nome }
+    // pub -> { pub, nome, status: null|'pendente'|'aceito'|'banido', cargo: 'dono'|'admin'|'membro', janelas, pedidoEm }
+    // janelas: [{ de: hlc, ate: seq }] — entradas do autor só valem se hlc >= de e seq <= ate em alguma janela.
+    membros: new Map(),
     total: 0,
   };
+}
+
+// ---------- membros: aprovação, banimento e cargos ----------
+//
+// Status: null (nunca pediu / recusado / desbanido) → 'pendente' (membro.pedir) → 'aceito' (membro.aceitar)
+//         qualquer um → 'banido' (membro.banir). Em grupo aberto (sem aprovação), status null = aceito.
+// O banimento leva `ateSeq`: a última entrada do banido que o admin tinha visto. Entradas com seq maior
+// são descartadas por todos, mesmo com data falsa (hlc antigo) — a ordem por seq não dá para forjar.
+
+const TIPOS_MEMBRO = new Set(['grupo.aprovacao', 'membro.pedir', 'membro.aceitar', 'membro.recusar', 'membro.banir', 'membro.desbanir', 'membro.cargo']);
+const CARGOS = ['admin', 'membro'];
+
+function membro(s, pub) {
+  let m = s.membros.get(pub);
+  if (!m) {
+    m = { pub, nome: null, status: null, cargo: pub === s.dono ? 'dono' : 'membro', pedidoEm: null, janelas: s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }] };
+    s.membros.set(pub, m);
+  }
+  return m;
+}
+
+/** 'aceito' | 'pendente' | 'banido' | null (desconhecido, num grupo com aprovação). */
+export function statusDe(s, pub) {
+  if (pub === s.dono) return 'aceito';
+  const st = s.membros.get(pub)?.status ?? null;
+  if (st) return st;
+  return s.aprovacao ? null : 'aceito';
+}
+
+export const ehAdmin = (s, pub) => pub === s.dono || (s.membros.get(pub)?.cargo === 'admin' && statusDe(s, pub) === 'aceito');
+
+/** O dono modera todos; admins moderam quem não é dono nem admin. Ninguém modera a si mesmo. */
+export const podeModerar = (s, ator, alvo) =>
+  typeof alvo === 'string' && alvo !== s.dono && alvo !== ator && ehAdmin(s, ator) && (ator === s.dono || s.membros.get(alvo)?.cargo !== 'admin');
+
+/** A entrada vem de alguém autorizado a publicar naquele momento? */
+function permitido(s, e) {
+  if (e.autor === s.dono) return true;
+  const m = s.membros.get(e.autor);
+  const janelas = m ? m.janelas : s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }];
+  return janelas.some((w) => e.hlc >= w.de && e.seq <= w.ate);
+}
+
+const regrasMembro = {
+  'grupo.aprovacao'(s, e, ctx) {
+    const { ativa } = e.dados;
+    if (e.autor !== s.dono || typeof ativa !== 'boolean' || ativa === s.aprovacao) return false;
+    if (ativa) {
+      // Quem já participava do grupo aberto vira membro aceito.
+      for (const autor of ctx.autoresAntes(e.hlc)) {
+        if (autor === s.dono) continue;
+        const m = membro(s, autor);
+        if (m.status === null && m.janelas.some((w) => w.ate === Infinity)) m.status = 'aceito';
+      }
+      s.aprovacao = true;
+    } else {
+      s.aprovacao = false;
+      s.abertoDesde = e.hlc;
+      for (const m of s.membros.values()) {
+        if (m.status === 'banido' || m.pub === s.dono) continue;
+        if (m.status === 'pendente') m.status = null;
+        if (!m.janelas.some((w) => w.ate === Infinity)) m.janelas.push({ de: e.hlc, ate: Infinity });
+      }
+    }
+  },
+
+  'membro.pedir'(s, e) {
+    if (!s.aprovacao || e.autor === s.dono) return false;
+    const m = membro(s, e.autor);
+    if (m.status !== null) return false;
+    m.status = 'pendente';
+    m.pedidoEm = e.hlc;
+    if (nomeValido(e.dados.nome)) m.nome = e.dados.nome;
+  },
+
+  'membro.aceitar'(s, e) {
+    const alvo = e.dados.chave;
+    if (!podeModerar(s, e.autor, alvo) || s.membros.get(alvo)?.status !== 'pendente') return false;
+    const m = membro(s, alvo);
+    m.status = 'aceito';
+    m.janelas.push({ de: e.hlc, ate: Infinity });
+  },
+
+  'membro.recusar'(s, e) {
+    const alvo = e.dados.chave;
+    if (!podeModerar(s, e.autor, alvo) || s.membros.get(alvo)?.status !== 'pendente') return false;
+    s.membros.get(alvo).status = null;
+  },
+
+  'membro.banir'(s, e) {
+    const { chave: alvo, ateSeq } = e.dados;
+    if (!podeModerar(s, e.autor, alvo) || !Number.isInteger(ateSeq) || ateSeq < 0) return false;
+    const m = membro(s, alvo);
+    if (m.status === 'banido') return false;
+    m.status = 'banido';
+    m.cargo = 'membro';
+    for (const w of m.janelas) if (w.ate > ateSeq) w.ate = ateSeq;
+  },
+
+  'membro.desbanir'(s, e) {
+    const alvo = e.dados.chave;
+    if (!podeModerar(s, e.autor, alvo) || s.membros.get(alvo)?.status !== 'banido') return false;
+    const m = s.membros.get(alvo);
+    m.status = null; // com aprovação, precisa pedir de novo
+    if (!s.aprovacao) m.janelas.push({ de: e.hlc, ate: Infinity });
+  },
+
+  'membro.cargo'(s, e) {
+    const { chave: alvo, cargo } = e.dados;
+    if (e.autor !== s.dono || typeof alvo !== 'string' || alvo === s.dono || !CARGOS.includes(cargo)) return false;
+    const m = membro(s, alvo);
+    if (m.status === 'banido') return false;
+    if (cargo === 'admin' && statusDe(s, alvo) !== 'aceito') {
+      // O dono garante por quem promove: vira aceito também.
+      m.status = 'aceito';
+      m.janelas.push({ de: e.hlc, ate: Infinity });
+    }
+    m.cargo = cargo;
+  },
+};
+
+/** Aplica as entradas de membros em ordem. `filtro` descarta entradas de autores não autorizados. */
+function processarMembros(s, genesis, lista, ctx, filtro) {
+  s.aprovacao = genesis.dados.aprovacao === true;
+  s.abertoDesde = '';
+  s.membros = new Map();
+  membro(s, genesis.autor);
+  for (const e of lista) {
+    if (filtro && !filtro(e)) continue;
+    regrasMembro[e.tipo](s, e, ctx);
+  }
 }
 
 const regras = {
@@ -110,7 +245,7 @@ const regras = {
 
   'msg.apagar'(s, e) {
     const m = s.msgPorId.get(e.dados.alvo);
-    if (!m || (m.autor !== e.autor && e.autor !== s.dono)) return false;
+    if (!m || (m.autor !== e.autor && !ehAdmin(s, e.autor))) return false;
     m.apagado = true;
     m.texto = null; // "lápide": o conteúdo some da exibição
     m.anexos = [];
@@ -141,7 +276,8 @@ const regras = {
 function aplicar(s, e) {
   const regra = regras[e.tipo];
   if (!regra) return; // tipo desconhecido (versão mais nova do app): ignora
-  if (!s.membros.has(e.autor)) s.membros.set(e.autor, { pub: e.autor, nome: null });
+  if (!permitido(s, e)) return; // autor não aceito, banido, ou entrada fora da janela dele
+  membro(s, e.autor);
   regra(s, e);
 }
 
@@ -156,11 +292,29 @@ export function construirEstado(grupoId, entradas) {
   s.pronto = true;
   s.nome = genesis.dados.nome;
   s.dono = genesis.autor;
-  s.membros.set(genesis.autor, { pub: genesis.autor, nome: null });
 
   const resto = entradas.filter((e) => e !== genesis).sort(compararEntradas);
-  for (const e of resto) aplicar(s, e);
+  const ctx = { autoresAntes: (hlc) => new Set(resto.filter((e) => e.hlc < hlc).map((e) => e.autor)) };
+  const deMembros = resto.filter((e) => TIPOS_MEMBRO.has(e.tipo));
+
+  // 1ª passagem: quem é o quê. 2ª: refaz ignorando ações de quem ficou fora da própria janela
+  // (ex.: um admin banido que publica aceites com data antiga).
+  processarMembros(s, genesis, deMembros, ctx);
+  const previa = { ...s, membros: s.membros };
+  processarMembros(s, genesis, deMembros, ctx, (e) => e.tipo === 'membro.pedir' || permitido(previa, e));
+
+  for (const e of resto) if (!TIPOS_MEMBRO.has(e.tipo)) aplicar(s, e);
   return s;
+}
+
+/** Membros agrupados por status, para a interface. */
+export function membrosPorStatus(s) {
+  const out = { aceito: [], pendente: [], banido: [] };
+  for (const m of s.membros.values()) {
+    const st = statusDe(s, m.pub);
+    if (out[st]) out[st].push(m);
+  }
+  return out;
 }
 
 export function canaisVisiveis(s, tipo = null) {

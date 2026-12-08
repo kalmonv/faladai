@@ -8,10 +8,11 @@
 import { b64url, fromB64url, utf8 } from './bytes.js';
 
 const TIPO = 'faladai-backup';
-const ITERACOES = 600_000;
+export const ITERACOES = 600_000;
 const dec = new TextDecoder();
 
-async function chaveDaSenha(senha, sal, iteracoes) {
+/** Chave AES-GCM derivada da senha (também usada pelo backup completo). */
+export async function chaveDaSenha(senha, sal, iteracoes) {
   const base = await crypto.subtle.importKey('raw', utf8(senha), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'PBKDF2', hash: 'SHA-256', salt: sal, iterations: iteracoes },

@@ -1,7 +1,14 @@
 // Uma "sala" P2P por grupo: conecta via peerlink e roda os protocolos do app.
 //
-// Mensagens trocadas (JSON via peerlink.send):
-//   { t: 'ola', autor, voz, camera, tela, semMic } — quem sou e meu estado de voz (presença; não autenticada por chave)
+// Prova de identidade (antes de qualquer outra coisa):
+//   { t: 'desafio', n }           — nonce aleatório
+//   { t: 'prova', autor, sig }    — assinatura Ed25519 de "faladai-prova-v1|grupo|fp de quem assina|fp do outro|n|autor",
+//                                   onde fp = fingerprint DTLS de cada ponta desta conexão. Um membro mal-intencionado
+//                                   não consegue repassar a prova de outro: noutra conexão as fingerprints mudam.
+//   (O peerlink já garante, com o `secret`, que só quem tem o convite conecta e que não há intermediário.)
+//
+// Depois da prova (o que cada um recebe depende de core/acesso.js):
+//   { t: 'ola', voz, camera, tela, semMic } — meu estado de voz (presença)
 //   { t: 'voz', canal, camera, tela, semMic }      — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei
 //                                                    câmera ou tela; semMic = estou só ouvindo
 //   { t: 'resumo', r }            — o que tenho do log (ver core/sync.js)
@@ -13,11 +20,32 @@
 
 import Peerlink from 'peerlink';
 import { faltantes, resumo, emLotes } from '../core/sync.js';
+import { aleatorio, utf8 } from '../core/bytes.js';
+import { verificar } from '../core/identidade.js';
+import { entradasVisiveis, filtrarRecebidas } from '../core/acesso.js';
 import { TRACKERS_PADRAO } from './rede.js';
 import { RTC_CONFIG } from './ice.js';
 
 const INTERVALO_RESSINC_MS = 30_000;
-const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
+const HASH_RE = /^[A-Za-z0-9_-]{43}$/; // também o formato de uma chave pública Ed25519
+const ABERTO = { completo: true, banido: false, restringir: false };
+
+/** Fingerprints DTLS das duas pontas (do SDP do RTCPeerConnection interno do peerlink; '' se indisponível). */
+function fingerprints(peer) {
+  const pc = peer.peer?._pc;
+  const ler = (d) => {
+    const m = typeof d?.sdp === 'string' ? d.sdp.match(/^a=fingerprint:[ \t]*(\S+)[ \t]+(\S+)/im) : null;
+    return m ? `${m[1]} ${m[2]}`.toLowerCase() : '';
+  };
+  try {
+    return { local: ler(pc?.localDescription), remoto: ler(pc?.remoteDescription) };
+  } catch {
+    return { local: '', remoto: '' };
+  }
+}
+
+export const textoProva = (grupo, fpAssinante, fpOutro, nonce, autor) =>
+  ['faladai-prova-v1', grupo, fpAssinante, fpOutro, nonce, autor].join('|');
 
 async function tipoDeConexao(peer) {
   const pc = peer.peer?._pc;
@@ -45,13 +73,17 @@ export class Sala extends EventTarget {
    * @param {string} o.grupo
    * @param {string} o.secret
    * @param {string} o.eu                                   chave pública local
-   * @param {() => Promise<object[]>} o.obterEntradas
+   * @param {(bytes: Uint8Array) => Promise<string>} o.assinar  assina com a chave local (base64url)
+   * @param {(autor: string) => {completo, banido, restringir}} [o.politica]  ver core/acesso.js
+   * @param {(autor: string) => Promise<object[]>} o.obterEntradas  entradas que este autor pode ver
    * @param {(lista: object[]) => Promise<void>} o.receber
    * @param {(hash: string) => Promise<{blob: Blob, mime: string}|null>} o.obterArquivo
    */
   constructor(o) {
     super();
     Object.assign(this, o);
+    this.politica ??= () => ABERTO;
+    this.auth = new Map(); // peerId -> { nonce, autor (null até provar), completo }
     this.presenca = new Map(); // peerId -> { autor, voz, camera, tela, semMic }
     this.minhaVoz = { canal: null, camera: false, tela: false, semMic: false };
     this.downloads = new Map(); // hash -> { resolve, reject, aoProgresso }
@@ -71,21 +103,18 @@ export class Sala extends EventTarget {
     });
     this.pl = pl;
 
-    pl.on('peerconnect', (peer) => {
-      const { canal, camera, tela, semMic } = this.minhaVoz;
-      this.enviar(peer, { t: 'ola', autor: this.eu, voz: canal, camera, tela, semMic });
-      this.enviarResumo(peer);
-      this.mudou();
-    });
+    pl.on('peerconnect', (peer) => this.aoConectar(peer));
     pl.on('peerclose', (peer) => {
+      this.auth.delete(peer.id);
       this.presenca.delete(peer.id);
       this.mudou();
     });
     pl.on('msg', (peer, msg) => this.tratar(peer, msg).catch((err) => console.warn('[sala]', err)));
     pl.on('file', (peer, oferta) => this.tratarArquivo(oferta).catch((err) => console.warn('[sala] arquivo', err)));
-    pl.on('media', (peer, stream, meta) =>
-      this.dispatchEvent(new CustomEvent('midia', { detail: { peerId: peer.id, stream, meta } })),
-    );
+    pl.on('media', (peer, stream, meta) => {
+      if (!this.auth.get(peer.id)?.completo) return; // só membros aceitos falam/aparecem na voz
+      this.dispatchEvent(new CustomEvent('midia', { detail: { peerId: peer.id, stream, meta } }));
+    });
     pl.on('trackerconnect', (url) => {
       this.trackersOk.add(url);
       this.mudou();
@@ -95,18 +124,119 @@ export class Sala extends EventTarget {
 
     await pl.start();
     // Ressincroniza de tempos em tempos: cobre entradas perdidas por quedas de conexão.
-    this.timer = setInterval(() => {
-      for (const peer of pl.peers.values()) this.enviarResumo(peer);
-    }, INTERVALO_RESSINC_MS);
+    this.timer = setInterval(() => this.ressincronizar(), INTERVALO_RESSINC_MS);
+  }
+
+  /** Manda o resumo a todos os peers identificados (eles respondem com o que falta). */
+  ressincronizar() {
+    if (!this.pl) return;
+    for (const peer of this.pl.peers.values()) if (this.auth.get(peer.id)?.autor) this.enviarResumo(peer);
+  }
+
+  // ---------- identidade ----------
+
+  aoConectar(peer) {
+    const nonce = aleatorio(16);
+    this.auth.set(peer.id, { nonce, autor: null, completo: false });
+    this.enviar(peer, { t: 'desafio', n: nonce });
+  }
+
+  async responderDesafio(peer, n) {
+    if (typeof n !== 'string' || n.length > 64) return;
+    const fp = fingerprints(peer);
+    const sig = await this.assinar(utf8(textoProva(this.grupo, fp.local, fp.remoto, n, this.eu)));
+    return this.enviar(peer, { t: 'prova', autor: this.eu, sig });
+  }
+
+  async conferirProva(peer, d) {
+    const a = this.auth.get(peer.id);
+    if (!a || a.autor || !HASH_RE.test(d.autor ?? '') || typeof d.sig !== 'string' || d.sig.length > 200) return;
+    const fp = fingerprints(peer);
+    const ok = await verificar(d.autor, d.sig, utf8(textoProva(this.grupo, fp.remoto, fp.local, a.nonce, d.autor))).catch(() => false);
+    if (!ok) {
+      console.warn('[sala] prova de identidade inválida; desconectando', peer.id);
+      return this.fechar(peer);
+    }
+    a.autor = d.autor;
+    const p = this.politica(a.autor);
+    if (p.banido) return this.expulsar(peer, a.autor);
+    a.completo = p.completo;
+    if (a.completo) this.enviarOla(peer);
+    this.enviarResumo(peer);
+    this.mudou();
+  }
+
+  /** Minha presença de voz (só para membros aceitos). */
+  enviarOla(peer) {
+    const { canal, camera, tela, semMic } = this.minhaVoz;
+    this.enviar(peer, { t: 'ola', voz: canal, camera, tela, semMic });
+  }
+
+  /**
+   * Banido: manda só as entradas sobre ele (inclusive o banimento, para o app dele saber o motivo)
+   * e encerra a conexão logo depois.
+   */
+  async expulsar(peer, autor) {
+    this.auth.delete(peer.id);
+    this.presenca.delete(peer.id);
+    this.mudou();
+    try {
+      const lista = await this.obterEntradas(autor);
+      if (lista.length) await this.enviar(peer, { t: 'entradas', e: lista });
+    } finally {
+      setTimeout(() => this.fechar(peer), 1000);
+    }
+  }
+
+  fechar(peer) {
+    this.auth.delete(peer.id);
+    this.presenca.delete(peer.id);
+    try {
+      peer.close?.();
+    } catch {}
+    this.mudou();
+  }
+
+  /**
+   * Reaplica a política a quem está conectado (chamado quando o estado do grupo muda):
+   * derruba banidos e, para quem acabou de ser aceito, manda o resumo (ele recebe o histórico).
+   */
+  reavaliar() {
+    if (!this.pl) return;
+    let mudou = false;
+    for (const peer of [...this.pl.peers.values()]) {
+      const a = this.auth.get(peer.id);
+      if (!a?.autor) continue;
+      const p = this.politica(a.autor);
+      if (p.banido) {
+        this.expulsar(peer, a.autor);
+        continue;
+      }
+      if (p.completo !== a.completo) {
+        a.completo = p.completo;
+        mudou = true;
+        if (p.completo) {
+          this.enviarOla(peer);
+          this.enviarResumo(peer);
+        } else {
+          this.presenca.delete(peer.id);
+        }
+      }
+    }
+    if (mudou) this.mudou();
   }
 
   async tratar(peer, msg) {
     const d = msg.data;
     if (!d || typeof d !== 'object') return;
+    if (d.t === 'desafio') return this.responderDesafio(peer, d.n);
+    if (d.t === 'prova') return this.conferirProva(peer, d);
+
+    const a = this.auth.get(peer.id);
+    if (!a?.autor) return; // nada antes da prova de identidade
     switch (d.t) {
       case 'ola':
-        if (typeof d.autor !== 'string') return;
-        this.presenca.set(peer.id, { autor: d.autor, ...estadoVoz(d.voz, d) });
+        this.presenca.set(peer.id, { autor: a.autor, ...estadoVoz(d.voz, d) });
         return this.mudou();
       case 'voz': {
         const p = this.presenca.get(peer.id);
@@ -115,21 +245,25 @@ export class Sala extends EventTarget {
         return this.mudou();
       }
       case 'resumo': {
-        if (d.r && typeof d.r === 'object') this.dispatchEvent(new CustomEvent('resumo', { detail: { r: d.r } }));
-        const lista = faltantes(await this.obterEntradas(), d.r);
+        if (d.r && typeof d.r === 'object') this.dispatchEvent(new CustomEvent('resumo', { detail: { r: d.r, autor: a.autor } }));
+        const lista = faltantes(await this.obterEntradas(a.autor), d.r);
         for (const lote of emLotes(lista)) await this.enviar(peer, { t: 'entradas', e: lote });
         return;
       }
       case 'entradas':
-        if (Array.isArray(d.e)) await this.receber(d.e);
+        if (!Array.isArray(d.e)) return;
+        await this.receber(this.politica(a.autor).restringir ? filtrarRecebidas(d.e, a.autor) : d.e);
         return;
       case 'pedir-arquivo':
+        if (!a.completo) return msg.reply({ ok: false }).catch(() => {});
         return this.servirArquivo(peer, msg, d.hash);
     }
   }
 
   async enviarResumo(peer) {
-    this.enviar(peer, { t: 'resumo', r: resumo(await this.obterEntradas()) });
+    const autor = this.auth.get(peer.id)?.autor;
+    if (!autor) return;
+    this.enviar(peer, { t: 'resumo', r: resumo(await this.obterEntradas(autor)) });
   }
 
   enviar(peer, dados) {
@@ -139,7 +273,12 @@ export class Sala extends EventTarget {
   /** Manda entradas novas (criadas aqui) para todos os peers conectados. */
   difundir(lista) {
     if (!this.pl) return;
-    for (const peer of this.pl.peers.values()) this.enviar(peer, { t: 'entradas', e: lista });
+    for (const peer of this.pl.peers.values()) {
+      const a = this.auth.get(peer.id);
+      if (!a?.autor) continue;
+      const parte = a.completo ? lista : entradasVisiveis(lista, a.autor);
+      if (parte.length) this.enviar(peer, { t: 'entradas', e: parte });
+    }
   }
 
   // ---------- arquivos ----------
@@ -172,7 +311,7 @@ export class Sala extends EventTarget {
     if (!this.pl) throw new Error('Sala desconectada');
     if (this.downloads.has(hash)) throw new Error('Download já em andamento');
     try {
-      for (const peer of [...this.pl.peers.values()]) {
+      for (const peer of [...this.pl.peers.values()].filter((p) => this.auth.get(p.id)?.completo)) {
         const chegada = new Promise((resolve, reject) => this.downloads.set(hash, { resolve, reject, tamanho, aoProgresso }));
         let resp;
         try {
@@ -199,14 +338,14 @@ export class Sala extends EventTarget {
   anunciarVoz(canal, { camera = false, tela = false, semMic = false } = {}) {
     this.minhaVoz = { canal, camera: !!canal && camera, tela: !!canal && tela, semMic: !!canal && semMic };
     const msg = { t: 'voz', ...this.minhaVoz };
-    if (this.pl) for (const peer of this.pl.peers.values()) this.enviar(peer, msg);
+    if (this.pl) for (const peer of this.pl.peers.values()) if (this.auth.get(peer.id)?.completo) this.enviar(peer, msg);
     this.mudou();
   }
 
-  /** [{ peerId, autor, camera, tela, semMic }] dos peers que estão no canal de voz. */
+  /** [{ peerId, autor, camera, tela, semMic }] dos membros aceitos que estão no canal de voz. */
   participantesVoz(canal) {
     return [...this.presenca]
-      .filter(([, p]) => p.voz === canal)
+      .filter(([peerId, p]) => p.voz === canal && this.auth.get(peerId)?.completo)
       .map(([peerId, p]) => ({ peerId, autor: p.autor, camera: p.camera, tela: p.tela, semMic: p.semMic }));
   }
 
@@ -226,7 +365,7 @@ export class Sala extends EventTarget {
     return Promise.all(
       [...this.pl.peers.values()].map(async (peer) => ({
         peerId: peer.id,
-        autor: this.presenca.get(peer.id)?.autor ?? null,
+        autor: this.auth.get(peer.id)?.autor ?? null,
         latencia: peer.latency || null,
         conexao: await tipoDeConexao(peer).catch(() => null),
       })),
@@ -250,6 +389,8 @@ export class Sala extends EventTarget {
     clearInterval(this.timer);
     for (const d of this.downloads.values()) d.reject(new Error('Sala fechada'));
     this.downloads.clear();
+    this.auth.clear();
+    this.presenca.clear();
     this.pl?.destroy();
     this.pl = null;
   }

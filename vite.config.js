@@ -1,4 +1,6 @@
 import { defineConfig } from 'vite';
+import vue from '@vitejs/plugin-vue';
+import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 // Caminho onde o site é servido. Local: "/". No GitHub Pages o site fica em
@@ -8,6 +10,8 @@ const base = process.env.BASE_PATH || '/';
 export default defineConfig({
   base,
   plugins: [
+    vue(),
+    tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],

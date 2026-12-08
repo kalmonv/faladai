@@ -1,7 +1,8 @@
-import './style.css';
+import './ui/estilo.css';
+import { createApp } from 'vue';
 import { App } from './app/app.js';
-import { montarUI } from './ui/ui.js';
-import { pedirTexto } from './ui/dom.js';
+import { proverApp } from './ui/contexto.js';
+import Raiz from './ui/Raiz.vue';
 
 // ?perfil=outro usa outra identidade/banco: útil para testar duas pessoas no mesmo navegador.
 const perfil = new URLSearchParams(location.search).get('perfil') || 'principal';
@@ -9,25 +10,13 @@ const perfil = new URLSearchParams(location.search).get('perfil') || 'principal'
 const app = new App({ perfil });
 await app.iniciar();
 
-if (!app.nome) {
-  const nome = await pedirTexto('Como quer ser chamado?', { dica: 'Seu apelido', botao: 'Começar', obrigatorio: true });
-  await app.definirNome(nome);
-}
+// Evita que soltar um arquivo fora da área de mensagens faça o navegador abri-lo.
+window.addEventListener('dragover', (ev) => ev.preventDefault());
+window.addEventListener('drop', (ev) => ev.preventDefault());
 
-const ui = montarUI(document.getElementById('app'), app);
-
-async function tratarConvite() {
-  const m = /#convite=(.+)$/.exec(location.hash);
-  if (!m) return;
-  history.replaceState(null, '', location.pathname + location.search);
-  try {
-    ui.selecionar(await app.entrarPorConvite(m[1]));
-  } catch (err) {
-    alert(err.message);
-  }
-}
-window.addEventListener('hashchange', tratarConvite);
-tratarConvite();
+const vue = createApp(Raiz);
+proverApp(vue, app);
+vue.mount('#app');
 
 // Para depuração no console.
 window.faladai = app;

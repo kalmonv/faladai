@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+/* Tema (cores no estilo escuro do app). Viram classes: bg-fundo-1, text-texto-fraco, border-borda... */
+@theme {
+  --color-fundo-0: #1e1f22;
+  --color-fundo-1: #2b2d31;
+  --color-fundo-2: #313338;
+  --color-fundo-3: #383a40;
+  --color-fundo-4: #404249;
+  --color-rodape: #232428;
+  --color-palco: #111214;
+  --color-hover-msg: #2e3035;
+  --color-borda: #3f4147;
+  --color-linha: #4e5058;
+  --color-cinza: #80848e;
+  --color-texto: #dbdee1;
+  --color-texto-fraco: #949ba4;
+  --color-destaque: #5865f2;
+  --color-destaque-claro: #c9cdfb;
+  --color-reacao-minha: #3b405a;
+  --color-perigo: #da373c;
+  --color-erro-claro: #fa777c;
+  --color-sucesso: #23a55a;
+  --color-alerta: #f0b232;
+  --color-mencao: #444037;
+  --color-mencao-hover: #4a4539;
+  --color-link: #00a8fc;
+
+  --font-sans: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+
+  --animate-piscar: piscar 1.6s ease-out;
+  @keyframes piscar {
+    from { background-color: #5865f24d; }
+    to { background-color: transparent; }
+  }
+}
+
+/* Telas de toque sem mouse: mostra o que no desktop só aparece no hover. Uso: toque:opacity-100 */
+@custom-variant toque (@media (hover: none) and (pointer: coarse));
+
+@layer base {
+  html, body { height: 100%; }
+  /* dvh: altura visível de verdade no celular (sem a barra do navegador nem o teclado). */
+  #app { height: 100%; height: 100dvh; }
+  body {
+    background: var(--color-fundo-0);
+    color: var(--color-texto);
+    font-family: var(--font-sans);
+    overscroll-behavior: none; /* sem "puxar para atualizar" ao rolar as mensagens */
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled), [role='button'] { cursor: pointer; }
+}
+
+/* Peças repetidas em vários componentes. */
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1 rounded bg-destaque px-2.5 py-1 text-[13px] text-white no-underline hover:brightness-110 disabled:cursor-default disabled:opacity-40 disabled:hover:brightness-100;
+  }
+  .btn-sec { @apply bg-fundo-3 text-texto; }
+  .btn-perigo { @apply bg-perigo; }
+  .btn-md { @apply px-3.5 py-2 text-sm; }
+  .btn-xs { @apply px-2 py-0.5 text-xs; }
+  .campo {
+    @apply rounded border-0 bg-fundo-0 px-2.5 py-2 text-texto outline-none placeholder:text-texto-fraco/70 focus-visible:ring-2 focus-visible:ring-destaque/60 disabled:opacity-50;
+  }
+  .mini { @apply px-1 text-base text-texto-fraco hover:text-texto disabled:cursor-default disabled:opacity-50; }
+  .ajuda { @apply m-0 text-[13px] text-texto-fraco; }
+  .aviso { @apply m-0 rounded bg-alerta/10 px-2.5 py-2 text-[13px] text-alerta; }
+  .aviso-erro { @apply bg-perigo/15 text-erro-claro; }
+  .rotulo-secao { @apply text-xs font-bold text-texto-fraco uppercase; }
+  .medidor { @apply h-2 w-full overflow-hidden rounded bg-fundo-0; }
+  .medidor-nivel { @apply h-full bg-sucesso transition-[width] duration-75; }
+  .reticencias { @apply min-w-0 truncate; }
+}

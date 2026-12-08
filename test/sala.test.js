@@ -1,45 +1,184 @@
-// Protocolo de presença de voz da Sala, sem WebRTC: chama o tratamento de mensagens direto.
+// Protocolo da Sala sem WebRTC: chama o tratamento de mensagens direto, com um peerlink de mentira
+// que só registra o que seria enviado.
 
-import { describe, it, expect } from 'vitest';
-import { Sala } from '../src/net/sala.js';
+import { describe, it, expect, vi } from 'vitest';
+import { Sala, textoProva } from '../src/net/sala.js';
+import { gerarChaves, carregarChaves, assinar, verificar } from '../src/core/identidade.js';
+import { b64url, utf8 } from '../src/core/bytes.js';
 
-const peer = (id) => ({ id });
-const msg = (data) => ({ data });
+const msg = (data) => ({ data, reply: vi.fn(async () => {}) });
+
+async function chaves() {
+  return carregarChaves(await gerarChaves());
+}
+
+async function novaSala(o = {}) {
+  const eu = await chaves();
+  const enviados = [];
+  const sala = new Sala({
+    grupo: 'g', secret: 's', eu: eu.pub,
+    assinar: async (bytes) => b64url(await assinar(eu.privateKey, bytes)),
+    obterEntradas: async () => [],
+    receber: async () => {},
+    ...o,
+  });
+  sala.pl = { peers: new Map(), send: async (peer, dados) => (enviados.push({ para: peer.id, dados }), []) };
+  return { sala, enviados, eu };
+}
+
+/** Conecta um peer e faz a prova de identidade dele (sem fingerprints, como num ambiente sem WebRTC). */
+async function conectar(sala, enviados, id, quem, { chaveQueAssina = quem } = {}) {
+  const p = { id, close: vi.fn() };
+  sala.pl.peers.set(id, p);
+  sala.aoConectar(p);
+  const n = enviados.findLast((m) => m.para === id && m.dados.t === 'desafio').dados.n;
+  const sig = b64url(await assinar(chaveQueAssina.privateKey, utf8(textoProva('g', '', '', n, quem.pub))));
+  await sala.tratar(p, msg({ t: 'prova', autor: quem.pub, sig }));
+  return p;
+}
+
+describe('Sala: prova de identidade', () => {
+  it('ao conectar manda só um desafio; nada é aceito antes da prova', async () => {
+    const { sala, enviados } = await novaSala();
+    const p = { id: 'p1', close: vi.fn() };
+    sala.pl.peers.set('p1', p);
+    sala.aoConectar(p);
+    expect(enviados.map((m) => m.dados.t)).toEqual(['desafio']);
+
+    await sala.tratar(p, msg({ t: 'ola', voz: 'sala' }));
+    expect(sala.presenca.size).toBe(0);
+  });
+
+  it('responde ao desafio com uma assinatura válida da própria chave', async () => {
+    const { sala, enviados, eu } = await novaSala();
+    await sala.tratar({ id: 'p1' }, msg({ t: 'desafio', n: 'abc' }));
+    const prova = enviados.find((m) => m.dados.t === 'prova').dados;
+    expect(prova.autor).toBe(eu.pub);
+    expect(await verificar(eu.pub, prova.sig, utf8(textoProva('g', '', '', 'abc', eu.pub)))).toBe(true);
+  });
+
+  it('prova válida: o autor da presença é a chave provada; inválida: desconecta', async () => {
+    const { sala, enviados } = await novaSala();
+    const ana = await chaves();
+    const bia = await chaves();
+
+    await conectar(sala, enviados, 'p1', ana);
+    expect(sala.auth.get('p1').autor).toBe(ana.pub);
+    expect(enviados.filter((m) => m.para === 'p1').map((m) => m.dados.t)).toEqual(['desafio', 'ola', 'resumo']);
+
+    // Bia tenta se passar pela Ana (assina com a própria chave dizendo ser a Ana).
+    const p2 = await conectar(sala, enviados, 'p2', ana, { chaveQueAssina: bia });
+    expect(p2.close).toHaveBeenCalled();
+    expect(sala.auth.has('p2')).toBe(false);
+  });
+});
 
 describe('Sala: presença de voz', () => {
   it('registra canal, câmera e tela de cada peer', async () => {
-    const sala = new Sala({ grupo: 'g', secret: 's', eu: 'EU' });
-    await sala.tratar(peer('p1'), msg({ t: 'ola', autor: 'ANA', voz: 'sala', camera: true, tela: false }));
-    await sala.tratar(peer('p2'), msg({ t: 'ola', autor: 'BIA', voz: null }));
-    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p1', autor: 'ANA', camera: true, tela: false, semMic: false }]);
+    const { sala, enviados } = await novaSala();
+    const ana = await chaves();
+    const bia = await chaves();
+    const p1 = await conectar(sala, enviados, 'p1', ana);
+    const p2 = await conectar(sala, enviados, 'p2', bia);
+    await sala.tratar(p1, msg({ t: 'ola', autor: 'MENTIRA', voz: 'sala', camera: true, tela: false }));
+    await sala.tratar(p2, msg({ t: 'ola', voz: null }));
+    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p1', autor: ana.pub, camera: true, tela: false, semMic: false }]);
 
-    await sala.tratar(peer('p2'), msg({ t: 'voz', canal: 'sala', tela: true }));
-    await sala.tratar(peer('p1'), msg({ t: 'voz', canal: 'sala', camera: false }));
+    await sala.tratar(p2, msg({ t: 'voz', canal: 'sala', tela: true }));
+    await sala.tratar(p1, msg({ t: 'voz', canal: 'sala', camera: false }));
     expect(sala.participantesVoz('sala')).toEqual([
-      { peerId: 'p1', autor: 'ANA', camera: false, tela: false, semMic: false },
-      { peerId: 'p2', autor: 'BIA', camera: false, tela: true, semMic: false },
+      { peerId: 'p1', autor: ana.pub, camera: false, tela: false, semMic: false },
+      { peerId: 'p2', autor: bia.pub, camera: false, tela: true, semMic: false },
     ]);
   });
 
   it('ignora câmera/tela de quem não está em canal e valores que não são true', async () => {
-    const sala = new Sala({ grupo: 'g', secret: 's', eu: 'EU' });
-    await sala.tratar(peer('p1'), msg({ t: 'ola', autor: 'ANA', voz: null, camera: true }));
-    await sala.tratar(peer('p2'), msg({ t: 'ola', autor: 'BIA', voz: 'sala', camera: 'sim' }));
-    expect(sala.presenca.get('p1')).toEqual({ autor: 'ANA', voz: null, camera: false, tela: false, semMic: false });
+    const { sala, enviados } = await novaSala();
+    const p1 = await conectar(sala, enviados, 'p1', await chaves());
+    const p2 = await conectar(sala, enviados, 'p2', await chaves());
+    await sala.tratar(p1, msg({ t: 'ola', voz: null, camera: true }));
+    await sala.tratar(p2, msg({ t: 'ola', voz: 'sala', camera: 'sim' }));
+    expect(sala.presenca.get('p1')).toMatchObject({ voz: null, camera: false, tela: false, semMic: false });
     expect(sala.presenca.get('p2').camera).toBe(false);
   });
 
-  it('mensagem de voz de peer desconhecido (sem "ola") é ignorada', async () => {
-    const sala = new Sala({ grupo: 'g', secret: 's', eu: 'EU' });
-    await sala.tratar(peer('p9'), msg({ t: 'voz', canal: 'sala', camera: true }));
+  it('mensagem de voz de peer sem "ola" é ignorada', async () => {
+    const { sala, enviados } = await novaSala();
+    const p = await conectar(sala, enviados, 'p9', await chaves());
+    await sala.tratar(p, msg({ t: 'voz', canal: 'sala', camera: true }));
     expect(sala.participantesVoz('sala')).toEqual([]);
   });
 
-  it('anunciarVoz guarda o próprio estado (zerado ao sair do canal)', () => {
-    const sala = new Sala({ grupo: 'g', secret: 's', eu: 'EU' });
+  it('anunciarVoz guarda o próprio estado (zerado ao sair do canal)', async () => {
+    const { sala } = await novaSala();
     sala.anunciarVoz('sala', { camera: true, tela: true });
     expect(sala.minhaVoz).toEqual({ canal: 'sala', camera: true, tela: true, semMic: false });
     sala.anunciarVoz(null, { camera: true });
     expect(sala.minhaVoz).toEqual({ canal: null, camera: false, tela: false, semMic: false });
+  });
+});
+
+describe('Sala: política de acesso', () => {
+  it('banido recebe só o próprio banimento e é desconectado logo após a prova', async () => {
+    const bia = await chaves();
+    const banimento = { autor: 'dono', tipo: 'membro.banir', dados: { chave: bia.pub } };
+    const { sala, enviados } = await novaSala({
+      politica: () => ({ completo: false, banido: true, restringir: true }),
+      obterEntradas: async () => [banimento],
+    });
+    const p = await conectar(sala, enviados, 'p1', bia);
+    expect(sala.auth.has('p1')).toBe(false);
+    await vi.waitFor(() => expect(p.close).toHaveBeenCalled(), { timeout: 3000 });
+    expect(enviados.filter((m) => m.para === 'p1').map((m) => m.dados.t)).toEqual(['desafio', 'entradas']);
+    expect(enviados.at(-1).dados.e).toEqual([banimento]);
+  });
+
+  it('pendente: não aparece na voz, não baixa anexos, só vê o que é dele e só publica o próprio pedido', async () => {
+    const bia = await chaves();
+    const recebidas = [];
+    const pedidos = [];
+    const { sala, enviados } = await novaSala({
+      politica: () => ({ completo: false, banido: false, restringir: true }),
+      obterEntradas: async (autor) => (pedidos.push(autor), []),
+      receber: async (lista) => recebidas.push(...lista),
+      obterArquivo: async () => ({ blob: new Blob(['x']), mime: 'text/plain' }),
+    });
+    const p = await conectar(sala, enviados, 'p1', bia);
+    expect(pedidos).toContain(bia.pub); // o resumo é calculado só sobre o que a Bia pode ver
+    expect(enviados.map((m) => m.dados.t)).not.toContain('ola'); // pendente não sabe quem está na voz
+
+    await sala.tratar(p, msg({ t: 'ola', voz: 'sala' }));
+    expect(sala.participantesVoz('sala')).toEqual([]);
+
+    const pedido = msg({ t: 'pedir-arquivo', hash: 'A'.repeat(43) });
+    await sala.tratar(p, pedido);
+    expect(pedido.reply).toHaveBeenCalledWith({ ok: false });
+
+    await sala.tratar(p, msg({ t: 'entradas', e: [
+      { autor: bia.pub, tipo: 'membro.pedir' },
+      { autor: bia.pub, tipo: 'msg.criar' },
+      { autor: 'outro', tipo: 'msg.criar' },
+    ] }));
+    expect(recebidas.map((e) => `${e.autor === bia.pub ? 'bia' : 'outro'}:${e.tipo}`)).toEqual(['bia:membro.pedir', 'outro:msg.criar']);
+
+    enviados.length = 0;
+    sala.difundir([
+      { autor: 'x', tipo: 'msg.criar', dados: {} },
+      { autor: 'x', tipo: 'membro.aceitar', dados: { chave: bia.pub } },
+    ]);
+    expect(enviados.map((m) => m.dados.e.map((e) => e.tipo))).toEqual([['membro.aceitar']]);
+  });
+
+  it('quem é aceito com a conexão aberta passa a receber tudo (reavaliar manda o resumo)', async () => {
+    const bia = await chaves();
+    let aceita = false;
+    const { sala, enviados } = await novaSala({ politica: () => ({ completo: aceita, banido: false, restringir: !aceita }) });
+    await conectar(sala, enviados, 'p1', bia);
+    enviados.length = 0;
+    aceita = true;
+    sala.reavaliar();
+    expect(sala.auth.get('p1').completo).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(enviados.map((m) => m.dados.t)).toEqual(['ola', 'resumo']);
   });
 });

@@ -1,13 +1,14 @@
 # faladai
 
 Chat no estilo Discord, 100% P2P (WebRTC via [peerlink](https://github.com/kalmonv/peerlink)), sem servidor e sem conta.
+Interface em Vue 3 + Tailwind CSS v4.
 
 ## Rodar
 
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm test         # testes do núcleo e do app (rede simulada em memória); use npm test, não npx vitest (ver scripts/vitest.mjs)
+npm test         # testes do núcleo, do app (rede simulada em memória) e fumaça da interface; use npm test, não npx vitest (ver scripts/vitest.mjs)
 npm run build    # PWA em dist/
 ```
 
@@ -21,18 +22,38 @@ O site fica em `https://<usuario>.github.io/<repositorio>/` (o workflow ajusta o
 
 Cada `?perfil=` tem identidade e banco próprios:
 
-1. Abra `http://localhost:5173/?perfil=ana`, crie um grupo e clique em **Copiar convite**.
-2. Abra `http://localhost:5173/?perfil=bia` em outra aba, clique em **⇲** e cole o convite.
+1. Abra `http://localhost:5173/?perfil=ana`, escolha um apelido na tela de início, crie um grupo e clique em **Copiar convite**.
+2. Abra `http://localhost:5173/?perfil=bia` em outra aba, clique em **Iniciar**, depois em **⇲** e cole o convite.
+3. Na aba da Ana, aceite o pedido da Bia em **PEDIDOS** (coluna de membros).
 
 ## Como funciona
 
 - **Identidade**: par de chaves Ed25519 gerado no aparelho (`src/core/identidade.js`). A chave pública é o usuário.
+  Ela só é criada no **Iniciar** da tela de início (`src/ui/inicio/TelaInicio.vue`, mostrada no primeiro acesso), que também
+  permite começar restaurando um backup. Um link `#convite=` aberto no primeiro acesso é seguido depois do Iniciar.
 - **Banco = log de ações**: cada grupo é uma lista de entradas assinadas e imutáveis
   (`grupo.criar`, `canal.criar`, `msg.criar`, `msg.editar`, `msg.apagar`, `perfil.definir`...) — `src/core/entrada.js`.
 - **Estado**: reconstruído reaplicando o log em ordem (relógio lógico híbrido) e validando permissões — `src/core/estado.js`.
 - **Sync**: ao conectar, cada peer manda um resumo ("de cada autor tenho até o seq N") e recebe o que falta — `src/core/sync.js`, `src/net/sala.js`.
 - **Convite**: `<id do grupo>.<segredo>`. O id do grupo é o hash da entrada de criação; o segredo autentica a sala no peerlink.
+- **Prova de identidade na conexão**: o peerlink só garante que o outro lado tem o convite. Logo depois, cada
+  peer manda um desafio e o outro o assina com a chave Ed25519, junto com as fingerprints DTLS daquela conexão
+  (`src/net/sala.js`). Assim cada conexão sabe *qual membro* está do outro lado, e ninguém repassa a prova de outro.
+- **Aprovação de membros** (padrão em grupos novos; o dono liga/desliga na coluna de membros): quem entra pelo
+  convite publica `membro.pedir` e fica **pendente**, recebendo só a criação do grupo, os cargos e o que é sobre
+  ele (`src/core/acesso.js`). Um admin publica `membro.aceitar` e o histórico chega. `membro.banir` derruba a
+  conexão e descarta tudo o que o banido publicar depois. O banimento guarda até que `seq` do banido o admin tinha
+  visto, então nem mensagens com data falsa passam. O dono nomeia admins (`membro.cargo`). As regras ficam em
+  `src/core/estado.js`; o status de cada pessoa sai do log, como o resto.
 - **Persistência**: IndexedDB (Dexie) — `src/db/banco.js`.
+- **Interface** (`src/ui/`, Vue 3 + Tailwind): o `App` (`src/app/app.js`) não vira objeto reativo. Ele avisa
+  `mudou`, e um contador reativo faz os componentes recalcularem o que leem dele (`src/ui/contexto.js`, `doApp`).
+  Cores e peças comuns do tema ficam em `src/ui/estilo.css` (`@theme`). Pastas: `inicio/` (primeiro acesso),
+  `principal/` (as 4 colunas, mensagens, voz), `config/` (configurações) e `comum/` (avatar, diálogo, emoji...).
+  `test/ui.test.js` renderiza as telas sem navegador, para pegar erros de template.
+  Responsiva: 4 colunas a partir de 1024px; abaixo disso os membros viram gaveta, e abaixo de 768px grupos e
+  canais também (botões ☰/👥 no cabeçalho ou deslizar o dedo). Em tela de toque, tocar numa mensagem mostra
+  as ações, Enter quebra a linha e há botão de enviar (variante `toque:` em `src/ui/estilo.css`).
 - **Anexos**: a mensagem leva só `{ hash, nome, tamanho, mime }`; o conteúdo fica no IndexedDB e é pedido a
   qualquer peer online que o tenha (`sendFile`), conferido pelo SHA-256 antes de salvar. Até 10 arquivos de 100 MB por mensagem;
   imagens/áudio/vídeo até 25 MB baixam sozinhos.
@@ -47,10 +68,14 @@ Cada `?perfil=` tem identidade e banco próprios:
   desligado, ou se o RNNoise não puder rodar, usa a do navegador. O `.wasm` (~115 KB gzip) só é baixado na primeira
   vez que é usado — `src/app/supressor.js`.
 
-- **Configurações** (⚙ no rodapé) — `src/ui/configuracoes.js`, salvas por perfil no IndexedDB (`src/app/config.js`):
-  - *Perfil e identidade*: apelido, chave pública, **backup** (código com a chave privada e os grupos, cifrado com
-    senha via PBKDF2 + AES-GCM) e **restauração**, proteção dos dados (`navigator.storage.persist()`).
-    Ao restaurar, cada grupo só aceita novas mensagens depois de sincronizar com alguém, para não repetir `seq`.
+- **Configurações** (⚙ no rodapé) — `src/ui/config/`, salvas por perfil no IndexedDB (`src/app/config.js`):
+  - *Perfil e identidade*: apelido, chave pública, proteção dos dados (`navigator.storage.persist()`).
+  - *Backup*: **backup completo** em arquivo `.faladai` (identidade, log inteiro dos grupos escolhidos e,
+    opcionalmente, os anexos; formato binário cifrado por partes com PBKDF2 + AES-GCM, `src/core/backupCompleto.js`),
+    **código da identidade** (texto curto só com a chave e os convites) e **restauração** dos dois. Importar só
+    acrescenta: entradas passam pela mesma validação da sincronização e anexos são conferidos pelo hash.
+    Ao trocar de identidade, cada grupo só aceita novas mensagens depois que um membro aceito mandar o resumo
+    (para não repetir `seq`); sem ninguém online, há um "Liberar mesmo assim".
   - *Voz e vídeo*: RNNoise, microfone/alto-falante/câmera, teste de microfone.
   - *Conexão*: trackers extras (somados aos padrão), servidores STUN/TURN com teste, "esconder meu IP"
     (só TURN) e diagnóstico por peer (latência, conexão direta ou via TURN).
@@ -65,5 +90,9 @@ da rede é preciso HTTPS (ex.: `npm run build` + hospedar em HTTPS, ou um túnel
 
 - Só sincroniza com quem está online; sem ninguém do grupo online, quem entra fica aguardando.
 - Malha completa: pensado para grupos pequenos/médios.
-- A presença (online) é declarada pelo peer, não comprovada por assinatura.
+- Com aprovação ligada, o pedido só é aceito quando um admin está online (o pedido fica guardado no log até lá).
+- Quem foi banido continua com o que já tinha baixado e ainda tem o segredo do convite: não conversa com ninguém,
+  mas ainda vê no tracker os IPs de quem está na sala. Trocar o segredo do grupo resolveria isso (não implementado).
+- A prova de identidade lê as fingerprints DTLS de um campo interno do peerlink (`_pc`); se ele mudar, a prova
+  continua valendo, mas deixa de ser amarrada à conexão.
 - Estado é reconstruído inteiro a cada mudança (otimizar com snapshots quando o log crescer).

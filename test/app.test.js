@@ -4,42 +4,61 @@
 import { describe, it, expect } from 'vitest';
 import { App } from '../src/app/app.js';
 import { resumo, faltantes } from '../src/core/sync.js';
+import { entradasVisiveis, filtrarRecebidas } from '../src/core/acesso.js';
 
 class RedeFalsa {
   constructor() {
     this.salas = new Set();
     this.criadas = []; // todas as salas já iniciadas (inclusive destruídas)
     this.pendentes = new Set();
+    this.apps = new Set();
   }
   rastrear(p) {
     this.pendentes.add(p);
     p.finally(() => this.pendentes.delete(p));
   }
   async ocioso() {
-    while (this.pendentes.size) await Promise.all([...this.pendentes]);
-    await new Promise((r) => setTimeout(r, 0)); // microtasks (ex.: publicação automática do apelido)
-    if (this.pendentes.size) return this.ocioso();
+    do {
+      while (this.pendentes.size) await Promise.all([...this.pendentes]);
+      for (const app of this.apps) await app.ocioso(); // publicações automáticas (apelido, pedido de entrada)
+      await new Promise((r) => setTimeout(r, 0));
+    } while (this.pendentes.size || [...this.apps].some((a) => a.tarefas.size));
+  }
+  /** Um App ligado a esta rede (registrado para ocioso() esperar as tarefas dele). */
+  app(perfil) {
+    const app = new App({ perfil, criarSala: this.fabrica });
+    this.apps.add(app);
+    return app;
   }
   fabrica = (o) => new SalaFalsa(this, o);
 }
 
+// Como a Sala real, depois da prova de identidade (aqui o `eu` de cada sala já é confiável):
+// aplica a política de acesso (core/acesso.js) em tudo o que troca.
 class SalaFalsa extends EventTarget {
   constructor(rede, o) {
     super();
     this.rede = rede;
+    this.completos = new Map();
     Object.assign(this, o);
   }
   vizinhos() {
-    return [...this.rede.salas].filter((s) => s !== this && s.grupo === this.grupo && s.secret === this.secret);
+    return [...this.rede.salas].filter(
+      (s) => s !== this && s.grupo === this.grupo && s.secret === this.secret && !this.politica(s.eu).banido && !s.politica(this.eu).banido,
+    );
+  }
+  receberDe(autor, lista) {
+    return this.receber(this.politica(autor).restringir ? filtrarRecebidas(lista, autor) : lista);
   }
   async enviarFaltantesPara(outra) {
-    const lista = faltantes(await this.obterEntradas(), resumo(await outra.obterEntradas()));
-    if (lista.length) await outra.receber(lista);
+    const lista = faltantes(await this.obterEntradas(outra.eu), resumo(await outra.obterEntradas(this.eu)));
+    if (lista.length) await outra.receberDe(this.eu, lista);
   }
   /** Como no protocolo real: cada lado recebe o resumo do outro (evento 'resumo') e manda o que falta. */
   async trocarCom(v) {
-    this.dispatchEvent(new CustomEvent('resumo', { detail: { r: resumo(await v.obterEntradas()) } }));
-    v.dispatchEvent(new CustomEvent('resumo', { detail: { r: resumo(await this.obterEntradas()) } }));
+    if (!this.vizinhos().includes(v)) return;
+    this.dispatchEvent(new CustomEvent('resumo', { detail: { r: resumo(await v.obterEntradas(this.eu)), autor: v.eu } }));
+    v.dispatchEvent(new CustomEvent('resumo', { detail: { r: resumo(await this.obterEntradas(v.eu)), autor: this.eu } }));
     await this.enviarFaltantesPara(v);
     await v.enviarFaltantesPara(this);
   }
@@ -49,10 +68,29 @@ class SalaFalsa extends EventTarget {
     for (const v of this.vizinhos()) this.rede.rastrear(this.trocarCom(v));
   }
   difundir(lista) {
-    for (const v of this.vizinhos()) this.rede.rastrear(v.receber(lista));
+    for (const v of this.vizinhos()) {
+      const parte = this.politica(v.eu).completo ? lista : entradasVisiveis(lista, v.eu);
+      if (parte.length) this.rede.rastrear(v.receberDe(this.eu, parte));
+    }
+  }
+  reavaliar() {
+    // Banido: recebe só as entradas sobre ele (com o banimento) e perde a conexão.
+    for (const v of this.rede.salas) {
+      if (v === this || v.grupo !== this.grupo || !this.politica(v.eu).banido || this.expulsos?.has(v)) continue;
+      (this.expulsos ??= new Set()).add(v);
+      this.rede.rastrear(this.obterEntradas(v.eu).then((lista) => v.receber(lista)));
+    }
+    for (const v of this.vizinhos()) {
+      const completo = this.politica(v.eu).completo;
+      if (completo && this.completos.get(v) === false) this.rede.rastrear(this.trocarCom(v));
+      this.completos.set(v, completo);
+    }
+  }
+  ressincronizar() {
+    for (const v of this.vizinhos()) this.rede.rastrear(this.trocarCom(v));
   }
   async baixarArquivo(hash) {
-    for (const v of this.vizinhos()) {
+    for (const v of this.vizinhos().filter((v) => v.politica(this.eu).completo)) {
       const arq = await v.obterArquivo(hash);
       if (arq) return this.rede.adulterar ? new Blob(['adulterado']) : arq.blob;
     }
@@ -74,17 +112,25 @@ class SalaFalsa extends EventTarget {
 
 let n = 0;
 async function pessoa(rede, nome) {
-  const app = new App({ perfil: `teste-${nome}-${n++}`, criarSala: rede.fabrica });
+  const app = rede.app(`teste-${nome}-${n++}`);
   await app.iniciar();
   await app.definirNome(nome);
   return app;
 }
 
+/** Entra pelo convite e um admin aceita o pedido. */
+async function entrarAceito(rede, admin, quem, g) {
+  await quem.entrarPorConvite(admin.convite(g));
+  await rede.ocioso();
+  await admin.aceitarMembro(g, quem.eu);
+  await rede.ocioso();
+}
+
 describe('App com rede falsa', () => {
-  it('quem entra depois recria o grupo inteiro a partir do log', async () => {
+  it('grupo aberto: quem entra depois recria o grupo inteiro a partir do log', async () => {
     const rede = new RedeFalsa();
     const ana = await pessoa(rede, 'Ana');
-    const g = await ana.criarGrupo('Amigos');
+    const g = await ana.criarGrupo('Amigos', { aprovacao: false });
     await ana.publicar(g, 'msg.criar', { canal: 'geral', texto: 'primeira' });
 
     const bia = await pessoa(rede, 'Bia');
@@ -130,8 +176,7 @@ describe('App com rede falsa', () => {
     const ana = await pessoa(rede, 'Ana');
     const g = await ana.criarGrupo('Amigos');
     const bia = await pessoa(rede, 'Bia');
-    await bia.entrarPorConvite(ana.convite(g));
-    await rede.ocioso();
+    await entrarAceito(rede, ana, bia, g);
 
     await bia.publicar(g, 'canal.criar', { id: 'pirata', nome: 'pirata' });
     await rede.ocioso();
@@ -141,7 +186,7 @@ describe('App com rede falsa', () => {
   it('anexo: o log leva só metadados e o conteúdo é baixado e conferido pelo hash', async () => {
     const rede = new RedeFalsa();
     const ana = await pessoa(rede, 'Ana');
-    const g = await ana.criarGrupo('Amigos');
+    const g = await ana.criarGrupo('Amigos', { aprovacao: false });
     const bia = await pessoa(rede, 'Bia');
     await bia.entrarPorConvite(ana.convite(g));
     await rede.ocioso();
@@ -173,8 +218,7 @@ describe('App com rede falsa', () => {
     const ana = await pessoa(rede, 'Ana');
     const g = await ana.criarGrupo('Amigos');
     const bia = await pessoa(rede, 'Bia');
-    await bia.entrarPorConvite(ana.convite(g));
-    await rede.ocioso();
+    await entrarAceito(rede, ana, bia, g);
     await ana.enviarComAnexos(g, 'geral', 'veja', [new File(['original'], 'a.txt')]);
     await rede.ocioso();
 
@@ -197,8 +241,7 @@ describe('App com rede falsa', () => {
     const ana = await pessoa(rede, 'Ana');
     const g = await ana.criarGrupo('Amigos');
     const bia = await pessoa(rede, 'Bia');
-    await bia.entrarPorConvite(ana.convite(g));
-    await rede.ocioso();
+    await entrarAceito(rede, ana, bia, g);
 
     const pergunta = await ana.enviarMensagem(g, 'geral', 'pizza hoje?');
     await rede.ocioso();
@@ -224,8 +267,7 @@ describe('App com rede falsa', () => {
     const ana = await pessoa(rede, 'Ana');
     const g = await ana.criarGrupo('Amigos');
     const bia = await pessoa(rede, 'Bia');
-    await bia.entrarPorConvite(ana.convite(g));
-    await rede.ocioso();
+    await entrarAceito(rede, ana, bia, g);
     await ana.enviarMensagem(g, 'geral', 'antes do backup');
     await rede.ocioso();
 
@@ -234,7 +276,7 @@ describe('App com rede falsa', () => {
 
     // Aparelho novo: identidade diferente, restaurada a partir do backup.
     const perfil = `teste-novo-${n++}`;
-    const novo = new App({ perfil, criarSala: rede.fabrica });
+    const novo = rede.app(perfil);
     await novo.iniciar();
     expect(novo.eu).not.toBe(ana.eu);
     await expect(novo.restaurarIdentidade(codigo, 'errada')).rejects.toThrow('Senha incorreta');
@@ -242,7 +284,7 @@ describe('App com rede falsa', () => {
 
     // "Recarrega" o app: sem peers online, o grupo fica bloqueado para publicar.
     bia.grupos.get(g).sala.destruir();
-    const recarregado = new App({ perfil, criarSala: rede.fabrica });
+    const recarregado = rede.app(perfil);
     await recarregado.iniciar();
     expect(recarregado.eu).toBe(ana.eu);
     expect(recarregado.nome).toBe('Ana');
@@ -270,13 +312,183 @@ describe('App com rede falsa', () => {
     await expect(ana.restaurarIdentidade(falso)).rejects.toThrow('não corresponde');
   });
 
+  it('backup completo: recupera grupo, histórico e anexos mesmo sem ninguém online', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Amigos');
+    await ana.enviarMensagem(g, 'geral', 'guardada no backup');
+    await ana.enviarComAnexos(g, 'geral', 'foto', [new File(['conteúdo da foto'], 'foto.png', { type: 'image/png' })]);
+
+    expect(await ana.tamanhoAnexosBackup([g], 'enviados')).toMatchObject({ n: 1 });
+    expect(await ana.tamanhoAnexosBackup([g], 'nenhum')).toEqual({ n: 0, bytes: 0 });
+    const arquivo = await ana.exportarBackupCompleto({ anexos: 'enviados', senha: 'forte' }, { iteracoes: 1000 });
+    ana.grupos.get(g).sala.destruir(); // o único aparelho com o grupo some
+
+    const perfil = `teste-completo-${n++}`;
+    const novo = rede.app(perfil);
+    await novo.iniciar();
+    await expect(novo.lerBackupCompleto(arquivo, 'errada')).rejects.toThrow('Senha incorreta');
+    const info = await novo.lerBackupCompleto(arquivo, 'forte');
+    expect(info.identidade).toMatchObject({ pub: ana.eu, nome: 'Ana', ehAtual: false });
+    expect(info.grupos).toEqual([{ id: g, nome: 'Amigos', entradas: 5, jaTenho: false }]);
+    expect(info.anexos.n).toBe(1);
+
+    const r = await novo.importarBackupCompleto(info.lido, { identidade: true, grupos: [g], anexos: true });
+    expect(r).toMatchObject({ grupos: 1, entradas: 5, anexos: 1, rejeitadas: 0, recarregar: true });
+
+    // Recarregado: identidade da Ana, histórico e anexo presentes sem nenhum peer.
+    const recarregado = rede.app(perfil);
+    await recarregado.iniciar();
+    expect(recarregado.eu).toBe(ana.eu);
+    const msgs = recarregado.grupo(g).estado.mensagens.get('geral');
+    expect(msgs.map((m) => m.texto)).toEqual(['guardada no backup', 'foto']);
+    expect(await (await recarregado.obterArquivo(g, msgs[1].anexos[0])).text()).toBe('conteúdo da foto');
+    expect(recarregado.grupo(g).precisaSync).toBe(true);
+
+    // Sem nenhum membro online, o envio fica travado até a dona liberar à mão.
+    await expect(recarregado.aceitarMembro(g, 'x'.repeat(43))).rejects.toThrow('Aguardando');
+    await recarregado.liberarEnvio(g);
+    expect(recarregado.grupo(g).precisaSync).toBe(false);
+
+    // O grupo "ressuscita": quem entra (e é aceito) recebe o histórico de quem importou o backup.
+    const bia = await pessoa(rede, 'Bia');
+    await entrarAceito(rede, recarregado, bia, g);
+    expect(bia.grupo(g).estado.mensagens.get('geral').map((m) => m.texto)).toEqual(['guardada no backup', 'foto']);
+  });
+
+  it('backup completo: importar sem a identidade só junta grupos e recusa entradas adulteradas', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Amigos');
+    await ana.enviarMensagem(g, 'geral', 'verdadeira');
+    ana.grupos.get(g).sala.destruir();
+
+    // Monta um backup com uma entrada adulterada (texto trocado depois de assinada).
+    const { gerarArquivoBackup } = await import('../src/core/backupCompleto.js');
+    const { entradasDoGrupo } = await import('../src/db/banco.js');
+    const entradas = await entradasDoGrupo(ana.db, g);
+    const falsa = structuredClone(entradas.find((e) => e.tipo === 'msg.criar'));
+    falsa.dados.texto = 'adulterada';
+    const arquivo = await gerarArquivoBackup({ grupos: [{ id: g, secret: ana.grupos.get(g).secret, entradas: [...entradas.filter((e) => e !== entradas.find((x) => x.tipo === 'msg.criar')), falsa] }] });
+
+    const bia = await pessoa(rede, 'Bia');
+    const euAntes = bia.eu;
+    const info = await bia.lerBackupCompleto(arquivo);
+    expect(info.identidade).toBeNull();
+    const r = await bia.importarBackupCompleto(info.lido, { grupos: [g] });
+    expect(r).toMatchObject({ grupos: 1, rejeitadas: 1, recarregar: false });
+    expect(bia.eu).toBe(euAntes);
+    expect(bia.grupo(g).estado.nome).toBe('Amigos');
+    expect(bia.grupo(g).estado.mensagens.get('geral') ?? []).toEqual([]);
+
+    // Importar de novo não duplica nada.
+    expect(await bia.importarBackupCompleto(info.lido, { grupos: [g] })).toMatchObject({ grupos: 0, entradas: 0 });
+  });
+
+  it('aprovação: quem entra fica pendente sem ver nada até um admin aceitar', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Amigos');
+    await ana.enviarMensagem(g, 'geral', 'só para membros');
+    await ana.enviarComAnexos(g, 'geral', '', [new File(['secreto'], 's.txt')]);
+
+    const bia = await pessoa(rede, 'Bia');
+    await bia.entrarPorConvite(ana.convite(g));
+    await rede.ocioso();
+
+    // Bia: vê o grupo, mas não os canais nem as mensagens; o pedido saiu sozinho.
+    expect(bia.grupo(g).meuStatus).toBe('pendente');
+    expect(bia.grupo(g).estado.nome).toBe('Amigos');
+    expect(bia.grupo(g).estado.canais.size).toBe(0);
+    const entradasBia = bia.grupos.get(g).entradas.map((e) => e.tipo);
+    expect(entradasBia).not.toContain('msg.criar');
+    // Ana: vê o pedido, com o apelido.
+    const pendentes = ana.grupo(g).estado.membros.get(bia.eu);
+    expect(pendentes).toMatchObject({ status: 'pendente', nome: 'Bia' });
+
+    // Pendente não baixa anexos de ninguém.
+    const anexo = ana.grupo(g).estado.mensagens.get('geral')[1].anexos[0];
+    await expect(bia.obterArquivo(g, anexo)).rejects.toThrow('Nenhum peer');
+
+    // Ana aceita: Bia recebe o histórico inteiro e passa a conversar.
+    await ana.aceitarMembro(g, bia.eu);
+    await rede.ocioso();
+    expect(bia.grupo(g).meuStatus).toBe('aceito');
+    expect(bia.grupo(g).estado.mensagens.get('geral').map((m) => m.texto)).toEqual(['só para membros', '']);
+    await bia.enviarMensagem(g, 'geral', 'cheguei');
+    await rede.ocioso();
+    expect(ana.grupo(g).estado.mensagens.get('geral').at(-1).texto).toBe('cheguei');
+    expect(ana.grupo(g).estado.membros.get(bia.eu).nome).toBe('Bia');
+  });
+
+  it('aprovação: um admin nomeado pelo dono aceita outros, mesmo com o dono fora', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Amigos');
+    const bia = await pessoa(rede, 'Bia');
+    await entrarAceito(rede, ana, bia, g);
+    await ana.definirCargo(g, bia.eu, 'admin');
+    await rede.ocioso();
+    expect(bia.grupo(g).souAdmin).toBe(true);
+    ana.grupos.get(g).sala.destruir();
+
+    const caio = await pessoa(rede, 'Caio');
+    await entrarAceito(rede, bia, caio, g);
+    expect(caio.grupo(g).meuStatus).toBe('aceito');
+    expect(caio.grupo(g).estado.canais.has('geral')).toBe(true);
+    await expect(caio.aceitarMembro(g, ana.eu)).rejects.toThrow('permissão');
+  });
+
+  it('banir: o banido é desconectado e nada do que ele publicar depois vale', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Amigos');
+    const bia = await pessoa(rede, 'Bia');
+    const caio = await pessoa(rede, 'Caio');
+    await entrarAceito(rede, ana, bia, g);
+    await entrarAceito(rede, ana, caio, g);
+    await bia.enviarMensagem(g, 'geral', 'antes do ban');
+    await rede.ocioso();
+
+    await ana.banirMembro(g, bia.eu);
+    await rede.ocioso();
+    expect(ana.grupo(g).estado.membros.get(bia.eu).status).toBe('banido');
+    expect(bia.grupo(g).meuStatus).toBe('banido'); // o banimento chegou antes de a conexão cair
+    expect(ana.grupos.get(g).sala.vizinhos()).not.toContain(bia.grupos.get(g).sala);
+
+    // Mesmo que algum peer repasse, o que a Bia publicar depois é descartado.
+    const depois = await bia.publicar(g, 'msg.criar', { canal: 'geral', texto: 'depois do ban' });
+    await caio.receber(g, [depois]);
+    await ana.receber(g, [depois]);
+    for (const app of [ana, caio]) {
+      expect(app.grupo(g).estado.mensagens.get('geral').map((m) => m.texto)).toEqual(['antes do ban']);
+    }
+  });
+
+  it('ligar a aprovação num grupo aberto mantém quem já estava', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Amigos', { aprovacao: false });
+    const bia = await pessoa(rede, 'Bia');
+    await bia.entrarPorConvite(ana.convite(g));
+    await rede.ocioso();
+    await ana.definirAprovacao(g, true);
+    await rede.ocioso();
+    expect(bia.grupo(g).meuStatus).toBe('aceito');
+
+    const caio = await pessoa(rede, 'Caio');
+    await caio.entrarPorConvite(ana.convite(g));
+    await rede.ocioso();
+    expect(caio.grupo(g).meuStatus).toBe('pendente');
+    await expect(bia.definirAprovacao(g, false)).rejects.toThrow('Só o dono');
+  });
+
   it('limpar arquivos apaga só os baixados, nunca os enviados', async () => {
     const rede = new RedeFalsa();
     const ana = await pessoa(rede, 'Ana');
     const g = await ana.criarGrupo('Amigos');
     const bia = await pessoa(rede, 'Bia');
-    await bia.entrarPorConvite(ana.convite(g));
-    await rede.ocioso();
+    await entrarAceito(rede, ana, bia, g);
     await ana.enviarComAnexos(g, 'geral', '', [new File(['da ana'], 'a.txt')]);
     await bia.enviarComAnexos(g, 'geral', '', [new File(['da bia'], 'b.txt')]);
     await rede.ocioso();
@@ -306,10 +518,56 @@ describe('App com rede falsa', () => {
     expect(nova.rtcConfig.iceTransportPolicy).toBe('relay');
   });
 
+  it('primeiro acesso: nenhuma chave é criada até o "Iniciar"', async () => {
+    const rede = new RedeFalsa();
+    const perfil = `teste-inicio-${n++}`;
+    const app = rede.app(perfil);
+    await app.iniciar();
+    expect(app.temIdentidade).toBe(false);
+    expect(await app.db.identidade.get('eu')).toBeUndefined();
+    await expect(app.criarIdentidade('   ')).rejects.toThrow('apelido');
+
+    await app.criarIdentidade('Ana');
+    expect(app.temIdentidade).toBe(true);
+    expect(app.nome).toBe('Ana');
+    await expect(app.criarIdentidade('Outra')).rejects.toThrow('já tem');
+
+    // Outra aba que mostrou a tela de início ao mesmo tempo não sobrescreve a identidade.
+    const outraAba = rede.app(perfil);
+    const reg = await app.db.identidade.get('eu');
+    await outraAba.config.carregar();
+    await expect(outraAba.criarIdentidade('Bia')).rejects.toMatchObject({ name: 'ConstraintError' });
+    expect((await app.db.identidade.get('eu')).pub).toBe(reg.pub);
+
+    const reaberto = rede.app(perfil);
+    await reaberto.iniciar();
+    expect(reaberto.eu).toBe(app.eu);
+  });
+
+  it('primeiro acesso: começar por um backup completo exige que ele tenha a identidade', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Amigos');
+    const semIdentidade = await ana.exportarBackupCompleto({ identidade: false, anexos: 'nenhum' });
+    const completo = await ana.exportarBackupCompleto({ identidade: true, anexos: 'nenhum' });
+
+    const novo = rede.app(`teste-inicio-backup-${n++}`);
+    await novo.iniciar();
+    const info = await novo.lerBackupCompleto(semIdentidade);
+    await expect(novo.importarBackupCompleto(info.lido, { grupos: [g] })).rejects.toThrow('precisa conter a identidade');
+
+    const r = await novo.importarBackupCompleto((await novo.lerBackupCompleto(completo)).lido, { identidade: true });
+    expect(r).toMatchObject({ grupos: 1, recarregar: true });
+    const recarregado = rede.app(novo.perfil);
+    await recarregado.iniciar();
+    expect(recarregado.eu).toBe(ana.eu);
+    expect(recarregado.grupo(g).estado.nome).toBe('Amigos');
+  });
+
   it('persiste: reabrir o app recupera o grupo do IndexedDB', async () => {
     const rede = new RedeFalsa();
     const perfil = `teste-persist-${n++}`;
-    const a1 = new App({ perfil, criarSala: rede.fabrica });
+    const a1 = rede.app(perfil);
     await a1.iniciar();
     await a1.definirNome('Ana');
     const g = await a1.criarGrupo('Amigos');
@@ -317,7 +575,7 @@ describe('App com rede falsa', () => {
     await rede.ocioso();
     a1.grupos.get(g).sala.destruir();
 
-    const a2 = new App({ perfil, criarSala: rede.fabrica });
+    const a2 = rede.app(perfil);
     await a2.iniciar();
     expect(a2.eu).toBe(a1.eu);
     expect(a2.nome).toBe('Ana');
