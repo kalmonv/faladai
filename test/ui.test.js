@@ -208,3 +208,21 @@ describe('interface: recorte de som (fumaça)', () => {
     for (const t of ['Início do trecho', 'Fim do trecho', 'trecho de 3.5 s', '1.0 s', '4.5 s']) expect(html).toContain(t);
   });
 });
+
+describe('interface: anel de efeito sonoro (fumaça)', () => {
+  it('avatar com anel laranja e balão do emoji enquanto a pessoa toca um som', async () => {
+    const app = await novoApp();
+    await app.criarIdentidade('Ana');
+    app.voz.atual = { grupo: 'g', canal: 'voz' };
+    app.voz.tocandoPor.set('p1', { fonte: {}, emoji: '📯', id: 1 });
+    const comp = (await import('../src/ui/comum/Avatar.vue')).default;
+    const vue = createSSRApp(comp, { pub: 'A'.repeat(43), nome: 'Bia', falante: 'p1' });
+    ui.contexto.proverApp(vue, app);
+    const html = await renderToString(vue);
+    expect(html).toContain('--color-som');
+    expect(html).toContain('📯');
+    expect(html).toContain('animate-balao-som');
+    app.voz.atual = null;
+    app.voz.tocandoPor.clear();
+  });
+});

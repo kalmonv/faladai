@@ -1013,3 +1013,50 @@ describe('Voz: efeitos sonoros', () => {
     expect(voz.saidaSons).toBeNull();
   });
 });
+
+describe('Voz: quem está tocando um efeito sonoro (anel laranja)', () => {
+  const SOM = { hash: 'h'.repeat(43), nome: 'Buzina', emoji: '📯', mime: 'audio/ogg', tamanho: 10, duracao: 1500 };
+
+  async function naChamada() {
+    voz = new Voz({ ...app(), eu: 'EU', obterArquivo: vi.fn(async () => new Blob(['x'])) });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+  }
+
+  it('marca quem tocou (peerId, ou "eu" para o meu) enquanto o som toca', async () => {
+    await naChamada();
+    await voz.tocarSom(SOM, { autor: 'ANA', peerId: 'p1' });
+    await voz.tocarSom({ ...SOM, emoji: null }, { autor: 'EU', local: true });
+    expect(voz.somDe('p1')).toEqual({ emoji: '📯', id: expect.any(Number) });
+    expect(voz.somDe('eu')).toEqual({ emoji: null, id: expect.any(Number) });
+    expect(voz.somDe('p2')).toBeNull();
+
+    const [fonteAna] = voz.sonsTocando;
+    fonteAna.onended();
+    expect(voz.somDe('p1')).toBeNull();
+    expect(voz.somDe('eu')).not.toBeNull();
+    await voz.sair();
+    expect(voz.somDe('eu')).toBeNull();
+  });
+
+  it('som que não toca aqui não acende o anel', async () => {
+    await naChamada();
+    await voz.alternarSonsMutadosPorMim('ANA');
+    await voz.tocarSom(SOM, { autor: 'ANA', peerId: 'p1' });
+    expect(voz.somDe('p1')).toBeNull();
+  });
+
+  it('um som novo da mesma pessoa troca o balão (id novo) e o fim do antigo não apaga o novo', async () => {
+    await naChamada();
+    const agora = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    await voz.tocarSom(SOM, { autor: 'ANA', peerId: 'p1' });
+    const primeiro = voz.somDe('p1').id;
+    agora.mockReturnValue(1_002_000);
+    await voz.tocarSom(SOM, { autor: 'ANA', peerId: 'p1' });
+    expect(voz.somDe('p1').id).not.toBe(primeiro);
+    const [antiga] = voz.sonsTocando;
+    antiga.onended();
+    expect(voz.somDe('p1')).not.toBeNull();
+    agora.mockRestore();
+  });
+});

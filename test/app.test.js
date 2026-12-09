@@ -1006,7 +1006,7 @@ describe('App: efeitos sonoros', () => {
 
     await ana.tocarSom(hash);
     expect(ana.voz.tocarSom).toHaveBeenCalledWith(expect.objectContaining({ hash }), { autor: ana.eu, local: true });
-    expect(bia.voz.tocarSom).toHaveBeenCalledWith(expect.objectContaining({ hash }), expect.objectContaining({ autor: ana.eu }));
+    expect(bia.voz.tocarSom).toHaveBeenCalledWith(expect.objectContaining({ hash }), expect.objectContaining({ autor: ana.eu, peerId: expect.any(String) }));
 
     // Bia em outro canal: não ouve.
     bia.voz.tocarSom.mockClear();

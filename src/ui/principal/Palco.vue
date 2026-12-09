@@ -50,6 +50,7 @@ const quadros = doApp(() => {
       stream: cam?.stream ?? null,
       espelho: !!cam && p.chave === 'eu',
       falante: p.chave,
+      som: app.voz.somDe(p.chave), // tocando um efeito sonoro agora: { emoji, id } | null
       autor: p.autor,
       eu: p.chave === 'eu',
       texto: rotulo(p.chave),
@@ -148,7 +149,7 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       v-for="q in exibidos"
       :key="q.id"
       class="relative grid flex-none cursor-pointer place-items-center overflow-hidden rounded-lg bg-fundo-0"
-      :class="[q.falante && falando.has(q.falante) && 'outline-3 -outline-offset-3 outline-sucesso']"
+      :class="[q.som ? 'outline-3 -outline-offset-3 outline-som' : q.falante && falando.has(q.falante) && 'outline-3 -outline-offset-3 outline-sucesso']"
       :style="tamanhos?.get(q.id)"
       :title="q.autor && !q.eu ? 'Clique para destacar; duplo clique para tela cheia; botão direito para volume e opções' : 'Clique para destacar; duplo clique para tela cheia'"
       @click="alternarFoco(q.id)"
@@ -156,6 +157,16 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       @dblclick="telaCheia"
     >
       <VideoStream v-if="q.stream" :stream="q.stream" :espelho="q.espelho" />
+      <!-- Com câmera não há Avatar: o balão do efeito sonoro vai no canto do quadro. -->
+      <span
+        v-if="q.stream && q.som"
+        :key="q.som.id"
+        class="pointer-events-none absolute top-2 right-2 grid min-w-8 animate-balao-som place-items-center rounded-full border border-som bg-fundo-0/90 px-1 text-lg leading-8 shadow"
+        aria-hidden="true"
+      >
+        <template v-if="q.som.emoji">{{ q.som.emoji }}</template>
+        <span v-else class="icon-[lucide--music] text-som"></span>
+      </span>
       <Avatar v-else-if="!q.tela" :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="aspect-square h-[55%] max-h-18 text-2xl" />
       <button
         v-else-if="!q.tela.assistindo"

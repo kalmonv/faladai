@@ -1,6 +1,7 @@
 <script setup>
 // Avatar: a foto de perfil (se houver) ou as iniciais na cor da chave.
-// `falante`: anel verde enquanto a pessoa fala. `status`: bolinha de presença no canto.
+// `falante`: anel verde enquanto a pessoa fala; laranja (e um balão com o emoji) enquanto toca um efeito sonoro
+// que está tocando aqui. `status`: bolinha de presença no canto.
 import { computed } from 'vue';
 import { usarApp } from '../contexto.js';
 import { corDe, iniciais } from '../util.js';
@@ -18,6 +19,11 @@ const props = defineProps({
 
 const { app, tick, falando } = usarApp();
 const fala = computed(() => !!props.falante && (tick.value, !!app.voz.atual) && falando.value.has(props.falante));
+const som = computed(() => (props.falante && (tick.value, app.voz.atual) ? app.voz.somDe(props.falante) : null));
+// Tocando um som vale mais que falando: deixa claro que o barulho é o efeito, não a voz.
+const anel = computed(() =>
+  props.semAnel ? null : som.value ? 'shadow-[0_0_0_2px_var(--color-fundo-1),0_0_0_4px_var(--color-som)]' : fala.value ? 'shadow-[0_0_0_2px_var(--color-fundo-1),0_0_0_4px_var(--color-sucesso)]' : null,
+);
 const foto = computed(() => {
   tick.value;
   const f = props.pub === app.eu ? app.foto : app.grupos.get(props.grupo)?.estado.membros.get(props.pub)?.foto;
@@ -32,7 +38,7 @@ const TITULO_STATUS = { online: 'Disponível', ausente: 'Ausente', ocupado: 'Nã
   <div class="relative flex-none" :class="tamanho">
     <div
       class="grid size-full place-items-center overflow-hidden rounded-full font-semibold text-white transition-shadow"
-      :class="fala && !semAnel && 'shadow-[0_0_0_2px_var(--color-fundo-1),0_0_0_4px_var(--color-sucesso)]'"
+      :class="anel"
       :style="foto ? null : { background: corDe(pub) }"
     >
       <img v-if="foto" :src="foto" alt="" class="size-full object-cover" draggable="false" />
@@ -44,5 +50,15 @@ const TITULO_STATUS = { online: 'Disponível', ausente: 'Ausente', ocupado: 'Nã
       :class="COR_STATUS[status]"
       :title="TITULO_STATUS[status]"
     />
+    <!-- :key = um balão novo (e a animação de novo) a cada som. -->
+    <span
+      v-if="som && !semAnel"
+      :key="som.id"
+      class="pointer-events-none absolute -top-2 -right-2.5 z-10 grid min-w-5 animate-balao-som place-items-center rounded-full border border-som bg-fundo-0 px-0.5 text-xs leading-5 shadow"
+      aria-hidden="true"
+    >
+      <template v-if="som.emoji">{{ som.emoji }}</template>
+      <span v-else class="icon-[lucide--music] text-som"></span>
+    </span>
   </div>
 </template>

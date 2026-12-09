@@ -140,6 +140,8 @@ export class Voz extends EventTarget {
     this.sonsDecodificados = new Map(); // hash -> { buffer, ganho } (ordem de uso: o mais antigo sai primeiro)
     this.ultimoSom = new Map(); // autor -> quando tocou um som pela última vez (ms)
     this.sonsTocando = new Set(); // AudioBufferSourceNode
+    this.tocandoPor = new Map(); // chave de voz ('eu' | peerId) -> { fonte, emoji, id }: quem está tocando um som agora
+    this.idSom = 0;
     this.saidaSons = null; // { ganho, audio } — todos os sons passam por aqui até o alto-falante
     this.sonsBaixados = new Set(); // hashes já conferidos/baixados nesta chamada
     this.atual = null; // { grupo, canal }
@@ -864,7 +866,7 @@ export class Voz extends EventTarget {
    * Toca um som do grupo (meu, local = true, ou de quem está no canal). Devolve se tocou/vai tocar:
    * do meu, true também quando estou ensurdecido (os outros ouvem), para o app avisar a sala.
    */
-  async tocarSom(som, { autor, local = false } = {}) {
+  async tocarSom(som, { autor, peerId = null, local = false } = {}) {
     if (!this.atual || !this.ctx) return false;
     const agora = Date.now();
     if (local) {
@@ -886,7 +888,7 @@ export class Voz extends EventTarget {
     if (!local && Date.now() - agora > ATRASO_MAX_SOM_MS) return false;
     if (this.surdo) return local;
     if (this.sonsTocando.size >= MAX_SONS_JUNTOS) return local;
-    this.reproduzir(pronto);
+    this.reproduzir(pronto, { chave: local ? 'eu' : peerId, emoji: som.emoji });
     return true;
   }
 
@@ -924,7 +926,11 @@ export class Voz extends EventTarget {
     return this.saidaSons;
   }
 
-  reproduzir({ buffer, ganho }) {
+  /**
+   * Toca o som e marca quem tocou (`chave` de voz: 'eu' ou peerId) em somDe() enquanto ele toca:
+   * a interface mostra um anel laranja e um balão com o emoji. Só marca o que de fato toca aqui.
+   */
+  reproduzir({ buffer, ganho }, { chave = null, emoji = null } = {}) {
     const saida = this.prepararSaidaSons();
     const fonte = this.ctx.createBufferSource();
     fonte.buffer = buffer;
@@ -933,11 +939,23 @@ export class Voz extends EventTarget {
     fonte.connect(normalizar);
     normalizar.connect(saida.ganho);
     this.sonsTocando.add(fonte);
+    if (chave) this.tocandoPor.set(chave, { fonte, emoji, id: ++this.idSom });
     fonte.onended = () => {
       this.sonsTocando.delete(fonte);
       normalizar.disconnect();
+      if (chave && this.tocandoPor.get(chave)?.fonte === fonte) {
+        this.tocandoPor.delete(chave);
+        this.mudou();
+      }
     };
     fonte.start(0, 0, MAX_SOM_MS / 1000); // corta em 5 s, mesmo que o arquivo seja maior
+    if (chave) this.mudou();
+  }
+
+  /** Som que esta pessoa (chave de voz) está tocando agora: { emoji, id } (id muda a cada som), ou null. */
+  somDe(chave) {
+    const t = this.tocandoPor.get(chave);
+    return t ? { emoji: t.emoji, id: t.id } : null;
   }
 
   /** Para os sons e solta a saída (ao sair da chamada). */
@@ -948,6 +966,7 @@ export class Voz extends EventTarget {
       } catch {}
     }
     this.sonsTocando.clear();
+    this.tocandoPor.clear();
     if (this.saidaSons) {
       this.saidaSons.audio.pause();
       this.saidaSons.audio.srcObject = null;

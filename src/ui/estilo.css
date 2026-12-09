@@ -24,6 +24,7 @@
   --color-erro-claro: #fa777c;
   --color-sucesso: #23a55a;
   --color-alerta: #f0b232;
+  --color-som: #f97316; /* anel de quem está tocando um efeito sonoro (laranja: não confunde com o verde da fala) */
   --color-mencao: #444037;
   --color-mencao-hover: #4a4539;
   --color-link: #00a8fc;
@@ -35,6 +36,16 @@
   @keyframes piscar {
     from { background-color: #5865f24d; }
     to { background-color: transparent; }
+  }
+
+  /* Balão com o emoji do efeito sonoro: surge, fica um instante e sobe sumindo (some sozinho em 2 s). */
+  --animate-balao-som: balao-som 2s ease-out forwards;
+  @keyframes balao-som {
+    0% { opacity: 0; transform: translateY(4px) scale(0.6); }
+    12% { opacity: 1; transform: translateY(0) scale(1.1); }
+    20% { transform: scale(1); }
+    75% { opacity: 1; transform: translateY(0); }
+    100% { opacity: 0; transform: translateY(-8px); }
   }
 }
 
