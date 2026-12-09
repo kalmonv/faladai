@@ -189,7 +189,8 @@ const botao = (ligado, alerta = false) => [
       >
         <span class="icon-[lucide--video]"></span> Câmera
       </button>
-      <div ref="raizTela" class="relative flex flex-1">
+      <!-- Sem "relative": o menu ocupa a linha inteira de botões e não passa da coluna (que fica abaixo do chat). -->
+      <div ref="raizTela" class="flex flex-1">
         <button
           type="button"
           :class="botao(v.tela)"
@@ -202,7 +203,7 @@ const botao = (ligado, alerta = false) => [
         </button>
         <div
           v-if="menuTela"
-          class="absolute left-0 bottom-full z-20 mb-1 w-64 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-0 py-1 shadow-xl"
+          class="absolute right-0 bottom-full left-0 z-20 mb-1 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-0 py-1 shadow-xl"
           role="menu"
           aria-label="Compartilhar tela"
         >
