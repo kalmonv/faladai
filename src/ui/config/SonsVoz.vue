@@ -7,7 +7,7 @@ import Interruptor from '../comum/Interruptor.vue';
 
 const { app } = usarApp();
 const v = app.voz;
-const info = doApp(() => ({ volume: Math.round(v.volumeSons * 100), outros: v.sonsDosOutros }));
+const info = doApp(() => ({ volume: Math.round(v.volumeSons * 100), outros: v.sonsDosOutros, avisos: v.avisosVoz }));
 </script>
 
 <template>
@@ -17,6 +17,12 @@ const info = doApp(() => ({ volume: Math.round(v.volumeSons * 100), outros: v.so
       rotulo="Tocar os efeitos sonoros dos outros"
       descricao="Desligado, você não ouve os sons que os outros tocarem; os seus continuam indo para eles. Para uma pessoa só, clique no nome dela no canal de voz."
       :ao-mudar="(ligado) => v.definirSonsDosOutros(ligado)"
+    />
+    <Interruptor
+      :ligado="info.avisos"
+      rotulo="Sons de entrada e saída"
+      descricao="Um aviso curto quando você ou alguém entra ou sai do canal de voz. Quem cai e volta em poucos segundos não gera aviso."
+      :ao-mudar="(ligado) => v.definirAvisosVoz(ligado)"
     />
     <label class="block">
       <span class="flex justify-between text-sm">

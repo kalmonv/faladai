@@ -1060,3 +1060,82 @@ describe('Voz: quem está tocando um efeito sonoro (anel laranja)', () => {
     agora.mockRestore();
   });
 });
+
+describe('Voz: avisos de entrada e saída', () => {
+  let aviso;
+  /** Avisos que de fato tocaram ('entrou' | 'saiu'), em ordem. */
+  const tocados = () => aviso.mock.calls.filter((_, i) => aviso.mock.results[i].value).map((c) => c[0]);
+  const mudarSala = (participantes) => {
+    sala.participantes = participantes;
+    sala.dispatchEvent(new Event('mudou'));
+  };
+  const ana = (peerId = 'p1') => ({ peerId, autor: 'ANA', camera: false, tela: false, semMic: false, ver: [] });
+  const bia = { peerId: 'p2', autor: 'BIA', camera: false, tela: false, semMic: false, ver: [] };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    aviso = vi.spyOn(voz, 'tocarAviso');
+    getUserMedia.mockResolvedValue(streamFalso());
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('ao entrar, toca o aviso de entrada; quem já estava não gera aviso', async () => {
+    await voz.entrar('g', 'sala');
+    expect(tocados()).toEqual(['entrou']);
+  });
+
+  it('alguém entra: toca na hora; alguém sai: toca depois da tolerância', async () => {
+    await voz.entrar('g', 'sala');
+    vi.advanceTimersByTime(1000);
+    mudarSala([ana(), bia]);
+    expect(tocados()).toEqual(['entrou', 'entrou']);
+    mudarSala([ana()]);
+    vi.advanceTimersByTime(2900);
+    expect(tocados()).toEqual(['entrou', 'entrou']);
+    vi.advanceTimersByTime(200);
+    expect(tocados()).toEqual(['entrou', 'entrou', 'saiu']);
+  });
+
+  it('reconexão rápida (mesmo com outro peerId) não gera aviso', async () => {
+    await voz.entrar('g', 'sala');
+    vi.advanceTimersByTime(1000);
+    mudarSala([]);
+    vi.advanceTimersByTime(1500);
+    mudarSala([ana('p1-novo')]);
+    vi.advanceTimersByTime(5000);
+    expect(tocados()).toEqual(['entrou']);
+  });
+
+  it('a mesma pessoa em dois aparelhos conta uma vez só', async () => {
+    await voz.entrar('g', 'sala');
+    vi.advanceTimersByTime(1000);
+    mudarSala([ana(), ana('p1-celular')]);
+    mudarSala([ana()]);
+    vi.advanceTimersByTime(5000);
+    expect(tocados()).toEqual(['entrou']);
+  });
+
+  it('desligado nas configurações ou ensurdecido, não toca', async () => {
+    config.valores.avisosVoz = false;
+    await voz.entrar('g', 'sala');
+    vi.advanceTimersByTime(1000);
+    mudarSala([ana(), bia]);
+    expect(tocados()).toEqual([]);
+
+    config.valores.avisosVoz = true;
+    voz.alternarSurdo();
+    vi.advanceTimersByTime(1000);
+    mudarSala([ana()]);
+    vi.advanceTimersByTime(5000);
+    expect(tocados()).toEqual([]);
+  });
+
+  it('trocar de canal não toca o aviso de saída; sair toca', async () => {
+    const saida = vi.spyOn(voz, 'avisarMinhaSaida');
+    await voz.entrar('g', 'sala');
+    await voz.entrar('g', 'outra');
+    expect(saida).not.toHaveBeenCalled();
+    await voz.sair();
+    expect(saida).toHaveBeenCalledTimes(1);
+  });
+});

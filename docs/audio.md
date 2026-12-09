@@ -81,6 +81,18 @@ e volume dos sons. Código: `src/app/sons.js` (preparo e gravação), `src/app/v
   desliga os sons dos outros (Configurações → Voz e vídeo) ou usa **Silenciar efeitos para mim** no menu de
   uma pessoa (clique no nome dela no canal de voz).
 
+## Avisos de entrada e saída
+
+Duas notas curtas geradas na hora (`tocarAviso` em `src/app/voz.js`): subindo quando alguém entra, descendo
+quando sai. Tocam para quem já está no canal e também para quem entra ou sai, pela saída dos efeitos
+sonoros (mesmo volume e alto-falante). Ao trocar de canal, toca só o aviso de entrada no novo.
+
+- A comparação é pela chave pública, não pelo peerId: a mesma pessoa em dois aparelhos conta uma vez só.
+- Quem some e volta em menos de 3 s (reconexão rápida) não gera aviso. Uma queda mais longa gera a saída
+  e, na volta, a entrada.
+- Várias entradas ou saídas juntas viram um aviso só. Ensurdecido, não toca.
+- Liga e desliga em Configurações → Voz e vídeo → "Sons de entrada e saída" (`avisosVoz`).
+
 ## Controles do usuário
 
 - **Modo de entrada**: detecção de voz ou **apertar para falar** (tecla configurável; no celular, botão

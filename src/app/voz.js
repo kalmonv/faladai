@@ -43,6 +43,33 @@ export const MAX_SONS_JUNTOS = 3;
 const ATRASO_MAX_SOM_MS = 1000; // som que demorou mais que isso para ficar pronto não toca (chegaria fora de hora)
 const CACHE_SONS = 12; // sons decodificados guardados na memória (~1 MB cada); os outros decodificam na hora
 
+// Avisos de entrada e saída no canal de voz: duas notas curtas geradas na hora (sem arquivo de áudio).
+// Saem pela mesma saída dos efeitos sonoros (volume dos sons e alto-falante escolhido).
+const AVISOS = {
+  entrou: [[660, 0], [880, 0.09]], // sobe
+  saiu: [[880, 0], [587, 0.09]], // desce
+};
+const VOLUME_AVISO = 0.15;
+// Quem some do canal e volta antes disso (reconexão rápida) não gera aviso de saída nem de entrada.
+export const TOLERANCIA_SAIDA_MS = 3000;
+const INTERVALO_AVISO_MS = 300; // várias pessoas entrando/saindo juntas: um aviso só
+
+function tocarNotas(ctx, destino, notas) {
+  const t = ctx.currentTime;
+  for (const [freq, atraso] of notas) {
+    const osc = ctx.createOscillator();
+    const vol = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    vol.gain.setValueAtTime(0.0001, t + atraso);
+    vol.gain.exponentialRampToValueAtTime(VOLUME_AVISO, t + atraso + 0.01);
+    vol.gain.exponentialRampToValueAtTime(0.0001, t + atraso + 0.22);
+    osc.connect(vol).connect(destino);
+    osc.start(t + atraso);
+    osc.stop(t + atraso + 0.25);
+  }
+}
+
 const TAXA_RNNOISE = 48000;
 export const MOTORES_RUIDO = ['rnnoise', 'deepfilter'];
 export const NOME_MOTOR = { rnnoise: 'RNNoise', deepfilter: 'DeepFilterNet3' };
@@ -167,6 +194,9 @@ export class Voz extends EventTarget {
     this.timerPtt = null;
     this.vozAberta = false; // sensibilidade manual: o microfone passou do limiar há pouco
     this.sala = null;
+    this.presentesVoz = null; // chaves públicas dos outros no canal, na última reconciliação (null = ainda não vi)
+    this.saidasPendentes = new Map(); // autor -> timer do aviso de saída (cancelado se voltar a tempo)
+    this.ultimoAviso = 0;
     this.aoMudarSala = () => this.reconciliar();
     this.aoReceberMidia = (ev) => this.receberMidia(ev.detail);
   }
@@ -238,7 +268,7 @@ export class Voz extends EventTarget {
 
   async entrar(grupo, canal) {
     if (this.atual?.grupo === grupo && this.atual?.canal === canal) return;
-    await this.sair();
+    await this.sair({ aviso: false }); // trocando de canal: só o aviso de entrada no novo
     const sala = this.app.salaDe(grupo);
     if (!sala) throw new Error('Grupo não encontrado');
     this.pararDeOuvir(); // a prévia fora da chamada usa outro microfone
@@ -269,12 +299,18 @@ export class Voz extends EventTarget {
 
     this.aplicarMudo();
     this.anunciar(); // dispara 'mudou' na sala -> reconciliar()
+    this.tocarAviso('entrou');
     this.baixarSons();
     this.mudou();
   }
 
-  async sair() {
+  /** @param {{ aviso?: boolean }} [o] aviso = toca o som de saída (falso ao trocar de canal) */
+  async sair({ aviso = true } = {}) {
     if (!this.atual) return;
+    if (aviso) this.avisarMinhaSaida();
+    for (const timer of this.saidasPendentes.values()) clearTimeout(timer);
+    this.saidasPendentes.clear();
+    this.presentesVoz = null;
     const sala = this.sala;
     sala.removeEventListener('mudou', this.aoMudarSala);
     sala.removeEventListener('midia', this.aoReceberMidia);
@@ -667,9 +703,84 @@ export class Voz extends EventTarget {
       if (p) this.pedirVer(peerId);
     }
     this.flags = new Map([...presentes].map(([id, p]) => [id, { camera: p.camera, tela: p.tela }]));
+    this.avisarEntradasESaidas(presentes);
 
     this.aplicarMudo();
     this.mudou();
+  }
+
+  // ---------- avisos de entrada e saída ----------
+
+  /** Toco os sons de entrada e saída no canal de voz? */
+  get avisosVoz() {
+    return this.pref('avisosVoz') !== false;
+  }
+
+  async definirAvisosVoz(ligado) {
+    await this.app.config.definir({ avisosVoz: !!ligado });
+    this.mudou();
+  }
+
+  /**
+   * Compara quem está no canal com a última vez, pela chave pública (uma reconexão pode trocar o peerId,
+   * e a mesma pessoa em dois aparelhos conta uma vez só). A primeira vez só registra quem já estava.
+   * A saída espera TOLERANCIA_SAIDA_MS: quem volta antes disso (reconexão rápida) não gera aviso.
+   */
+  avisarEntradasESaidas(presentes) {
+    const eu = this.app.eu;
+    const agora = new Set();
+    for (const p of presentes.values()) if (p.autor && p.autor !== eu) agora.add(p.autor);
+    const antes = this.presentesVoz;
+    this.presentesVoz = agora;
+    if (!antes) return;
+
+    let entrou = false;
+    for (const autor of agora) {
+      if (antes.has(autor)) continue;
+      const pendente = this.saidasPendentes.get(autor);
+      if (pendente) {
+        clearTimeout(pendente); // voltou a tempo: nem saída nem entrada
+        this.saidasPendentes.delete(autor);
+      } else entrou = true;
+    }
+    for (const autor of antes) {
+      if (agora.has(autor) || this.saidasPendentes.has(autor)) continue;
+      const timer = setTimeout(() => {
+        this.saidasPendentes.delete(autor);
+        if (this.presentesVoz && !this.presentesVoz.has(autor)) this.tocarAviso('saiu');
+      }, TOLERANCIA_SAIDA_MS);
+      this.saidasPendentes.set(autor, timer);
+    }
+    if (entrou) this.tocarAviso('entrou');
+  }
+
+  /** Toca o aviso de entrada ou saída ('entrou' | 'saiu') na chamada. Ensurdecido, não toca. */
+  tocarAviso(tipo, agora = Date.now()) {
+    if (!this.atual || !this.ctx || !this.avisosVoz || this.surdo) return false;
+    if (agora - this.ultimoAviso < INTERVALO_AVISO_MS) return false;
+    this.ultimoAviso = agora;
+    try {
+      tocarNotas(this.ctx, this.prepararSaidaSons().ganho, AVISOS[tipo]);
+    } catch {} // sem Web Audio (testes, nó sempre ligado): fica sem som
+    return true;
+  }
+
+  /**
+   * Aviso da minha própria saída. O contexto da chamada fecha ao sair (e cortaria o som),
+   * então toca num contexto à parte, no mesmo alto-falante e volume, que fecha logo depois.
+   */
+  avisarMinhaSaida() {
+    if (!this.avisosVoz || this.surdo || typeof AudioContext === 'undefined') return;
+    try {
+      const ctx = new AudioContext();
+      const saida = this.pref('altoFalanteId');
+      if (saida && typeof ctx.setSinkId === 'function') ctx.setSinkId(saida).catch(() => {});
+      const ganho = ctx.createGain();
+      ganho.gain.value = this.volumeSons;
+      ganho.connect(ctx.destination);
+      tocarNotas(ctx, ganho, AVISOS.saiu);
+      setTimeout(() => ctx.close().catch(() => {}), 600);
+    } catch {}
   }
 
   receberMidia({ peerId, stream, meta }) {

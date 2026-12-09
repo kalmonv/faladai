@@ -26,6 +26,7 @@ export function padroes() {
     volumeSons: 1, // 0..1, para todos os sons (cada som já é normalizado ao tocar)
     sonsDosOutros: true, // false = não toco os sons dos outros (os meus continuam indo para eles)
     sonsMutadosPorMim: [], // chaves públicas cujos sons eu não quero ouvir
+    avisosVoz: true, // som quando alguém (ou eu) entra ou sai do canal de voz
     // Conexão
     trackersExtras: [], // somados aos padrão; nunca os substituem
     usarIcePadrao: true,
