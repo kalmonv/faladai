@@ -395,3 +395,32 @@ describe('Sala: tirar alguém da voz', () => {
     expect(sala.participantesVoz('sala')).toEqual([]);
   });
 });
+
+describe('Sala: efeitos sonoros', () => {
+  it('repassa o som de quem está no mesmo canal; ignora de outro canal e mal formado', async () => {
+    const { sala, enviados } = await novaSala();
+    const ana = await chaves();
+    const p1 = await conectar(sala, enviados, 'p1', ana);
+    await sala.tratar(p1, msg({ t: 'ola', voz: 'sala' }));
+    const sons = [];
+    sala.addEventListener('som', (ev) => sons.push(ev.detail));
+    const hash = 'h'.repeat(43);
+
+    await sala.tratar(p1, msg({ t: 'som', canal: 'outro', hash }));
+    await sala.tratar(p1, msg({ t: 'som', canal: 'sala', hash: 'curto' }));
+    expect(sons).toEqual([]);
+    await sala.tratar(p1, msg({ t: 'som', canal: 'sala', hash }));
+    expect(sons).toEqual([{ peerId: 'p1', autor: ana.pub, canal: 'sala', hash }]);
+  });
+
+  it('tocarSom avisa só quem está no canal', async () => {
+    const { sala, enviados } = await novaSala();
+    const p1 = await conectar(sala, enviados, 'p1', await chaves());
+    const p2 = await conectar(sala, enviados, 'p2', await chaves());
+    await sala.tratar(p1, msg({ t: 'ola', voz: 'sala' }));
+    await sala.tratar(p2, msg({ t: 'ola', voz: null }));
+    const hash = 'h'.repeat(43);
+    sala.tocarSom('sala', hash);
+    expect(enviados.filter((m) => m.dados.t === 'som')).toEqual([{ para: 'p1', dados: { t: 'som', canal: 'sala', hash } }]);
+  });
+});

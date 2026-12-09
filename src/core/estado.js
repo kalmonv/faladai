@@ -16,6 +16,12 @@ export const MAX_FOTO = 256 * 1024; // foto de perfil (já reduzida no aparelho 
 const MAX_CANAIS_ORDEM = 200;
 export const MAX_REACOES_DISTINTAS = 20;
 
+// Efeitos sonoros (soundboard): o arquivo vai como anexo; o log guarda só os metadados.
+export const MAX_SONS = 50; // por grupo
+export const MAX_SOM_BYTES = 300 * 1024;
+export const MAX_SOM_MS = 5000;
+export const MIMES_SOM = ['audio/mpeg', 'audio/ogg', 'audio/webm', 'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mp4', 'audio/aac', 'audio/flac'];
+
 /** Um emoji (inclui sequências com modificadores/ZWJ, como 👍🏽 ou 👨‍👩‍👧). */
 export const emojiValido = (s) =>
   typeof s === 'string' && s.length >= 1 && s.length <= 16 && !/\s/u.test(s) && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s);
@@ -62,6 +68,8 @@ export function estadoVazio(grupoId) {
     // pub -> { pub, nome, foto, status: null|'pendente'|'aceito'|'banido', cargo: 'dono'|'admin'|'membro', janelas, pedidoEm, silenciadoVoz, no }
     // janelas: [{ de: hlc, ate: seq }] — entradas do autor só valem se hlc >= de e seq <= ate em alguma janela.
     membros: new Map(),
+    sons: new Map(), // hash -> { hash, nome, emoji, mime, tamanho, duracao, autor, hlc } (efeitos sonoros)
+    sonsAtivos: true, // o dono pode desligar os efeitos sonoros no grupo (grupo.sons)
     segredo: null, // segredo atual do convite, se algum admin já o trocou (grupo.convite)
     segredoEm: null,
     total: 0, // entradas consideradas (inclusive inválidas e a criação)
@@ -318,6 +326,32 @@ const regras = {
     m.silenciadoVoz = silenciado;
   },
 
+  // ---------- efeitos sonoros ----------
+
+  // O dono liga/desliga os efeitos sonoros no grupo (os sons cadastrados continuam guardados).
+  'grupo.sons'(s, e) {
+    const { ativos } = e.dados;
+    if (e.autor !== s.dono || typeof ativos !== 'boolean' || ativos === s.sonsAtivos) return false;
+    s.sonsAtivos = ativos;
+  },
+
+  // Qualquer membro cadastra um som (até MAX_SONS por grupo). O conteúdo é buscado pelo hash, como um anexo.
+  'som.add'(s, e) {
+    const { hash, nome, emoji = null, mime, tamanho, duracao } = e.dados;
+    if (!HASH_RE.test(hash ?? '') || s.sons.has(hash) || s.sons.size >= MAX_SONS || !nomeValido(nome)) return false;
+    if (emoji !== null && !emojiValido(emoji)) return false;
+    if (!MIMES_SOM.includes(mime) || !Number.isInteger(tamanho) || tamanho <= 0 || tamanho > MAX_SOM_BYTES) return false;
+    if (!Number.isInteger(duracao) || duracao <= 0 || duracao > MAX_SOM_MS) return false;
+    s.sons.set(hash, { hash, nome, emoji, mime, tamanho, duracao, autor: e.autor, hlc: e.hlc });
+  },
+
+  // Quem cadastrou ou um admin apaga.
+  'som.remover'(s, e) {
+    const som = s.sons.get(e.dados.hash);
+    if (!som || (som.autor !== e.autor && !ehAdmin(s, e.autor))) return false;
+    s.sons.delete(som.hash);
+  },
+
   'reacao.add'(s, e) {
     const m = s.msgPorId.get(e.dados.alvo);
     const { emoji } = e.dados;
@@ -350,7 +384,7 @@ function aplicar(s, e) {
 const SEGREDO_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** Muda sempre que as regras (ou o formato do estado) mudam: fotografias antigas deixam de valer. */
-export const VERSAO_ESTADO = 2;
+export const VERSAO_ESTADO = 3;
 
 /** `entradas` já validadas (assinatura/hash) e deduplicadas. */
 export function construirEstado(grupoId, entradas) {
@@ -420,6 +454,7 @@ function copiarAlvos(s, e) {
     if (i >= 0) lista[i] = copia;
   }
   if (e.tipo.startsWith('canal.')) for (const [id, c] of s.canais) s.canais.set(id, { ...c });
+  if (e.tipo.startsWith('som.')) s.sons = new Map(s.sons);
   for (const pub of [e.autor, e.dados?.chave]) {
     const mb = typeof pub === 'string' && s.membros.get(pub);
     if (mb) s.membros.set(pub, { ...mb });
@@ -460,6 +495,11 @@ export function membrosPorStatus(s) {
 export function canaisVisiveis(s, tipo = null) {
   const lista = [...s.canais.values()].filter((c) => !c.apagado && (!tipo || c.tipo === tipo));
   return lista.sort((a, b) => (a.ordem ?? Infinity) - (b.ordem ?? Infinity) || 0);
+}
+
+/** Sons do grupo, na ordem em que foram cadastrados. */
+export function sonsDoGrupo(s) {
+  return [...s.sons.values()];
 }
 
 /** Mensagens fixadas de um canal, da fixada mais recentemente para a mais antiga. */

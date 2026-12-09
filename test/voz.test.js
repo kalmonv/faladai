@@ -37,7 +37,13 @@ class AudioContextFalso {
     return { stream, connect: vi.fn(), disconnect: vi.fn() };
   }
   createGain() {
-    return { gain: { value: 1 }, connect: vi.fn() };
+    return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+  }
+  async decodeAudioData() {
+    return { numberOfChannels: 1, duration: 1, getChannelData: () => new Float32Array([0.05, -0.05]) };
+  }
+  createBufferSource() {
+    return { buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), onended: null };
   }
   createMediaStreamDestination() {
     return { stream: { destino: true } };
@@ -904,5 +910,106 @@ describe('Voz: efeito de voz', () => {
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     await voz.sair();
     expect(voz.ouvindoMinhaVoz).toBe(false);
+  });
+});
+
+describe('Voz: efeitos sonoros', () => {
+  const SOM = { hash: 'h'.repeat(43), nome: 'Buzina', mime: 'audio/ogg', tamanho: 10, duracao: 1500 };
+  const outro = (n) => ({ ...SOM, hash: String(n).repeat(43).slice(0, 43) });
+  let obterArquivo;
+  let agora;
+
+  async function naChamada(extraConfig = {}) {
+    Object.assign(config.valores, extraConfig);
+    obterArquivo = vi.fn(async () => new Blob(['x']));
+    voz = new Voz({ ...app(), eu: 'EU', obterArquivo });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    agora = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => agora);
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('toca o som de outra pessoa, normalizado e cortado em 5 s', async () => {
+    await naChamada();
+    expect(await voz.tocarSom(SOM, { autor: 'ANA' })).toBe(true);
+    const [fonte] = voz.sonsTocando;
+    expect(fonte.start).toHaveBeenCalledWith(0, 0, 5);
+    expect(obterArquivo).toHaveBeenCalledWith('g', expect.objectContaining({ hash: SOM.hash }));
+    const normalizar = fonte.connect.mock.calls[0][0];
+    expect(normalizar.gain.value).toBeCloseTo(0.1 / 0.05); // RMS 0,05 -> alvo 0,1
+  });
+
+  it('de cada pessoa, no máximo um som a cada 1,5 s', async () => {
+    await naChamada();
+    expect(await voz.tocarSom(SOM, { autor: 'ANA' })).toBe(true);
+    agora += 500;
+    expect(await voz.tocarSom(SOM, { autor: 'ANA' })).toBe(false);
+    expect(await voz.tocarSom(SOM, { autor: 'BIA' })).toBe(true); // outra pessoa
+    agora += 1500;
+    expect(await voz.tocarSom(SOM, { autor: 'ANA' })).toBe(true);
+    expect(obterArquivo).toHaveBeenCalledTimes(1); // decodificado uma vez só
+  });
+
+  it('não toca: silenciada por mim, efeitos silenciados por mim, sons dos outros desligados, ensurdecido', async () => {
+    await naChamada({ mutadosPorMim: ['ANA'], sonsMutadosPorMim: ['BIA'] });
+    expect(await voz.tocarSom(SOM, { autor: 'ANA' })).toBe(false);
+    expect(await voz.tocarSom(SOM, { autor: 'BIA' })).toBe(false);
+    expect(await voz.tocarSom(SOM, { autor: 'CAIO' })).toBe(true);
+
+    await voz.definirSonsDosOutros(false);
+    agora += 5000;
+    expect(await voz.tocarSom(SOM, { autor: 'CAIO' })).toBe(false);
+    await voz.definirSonsDosOutros(true);
+    voz.alternarSurdo();
+    expect(await voz.tocarSom(SOM, { autor: 'CAIO' })).toBe(false);
+  });
+
+  it('silenciar efeitos de uma pessoa fica nas configurações e volta atrás', async () => {
+    await naChamada();
+    await voz.alternarSonsMutadosPorMim('ANA');
+    expect(voz.sonsMutadosPorMim('ANA')).toBe(true);
+    expect(config.get('sonsMutadosPorMim')).toEqual(['ANA']);
+    await voz.alternarSonsMutadosPorMim('ANA');
+    expect(voz.sonsMutadosPorMim('ANA')).toBe(false);
+  });
+
+  it(`no máximo ${3} sons ao mesmo tempo`, async () => {
+    await naChamada();
+    for (const [i, autor] of ['A', 'B', 'C', 'D'].entries()) await voz.tocarSom(outro(i), { autor });
+    expect(voz.sonsTocando.size).toBe(3);
+  });
+
+  it('o meu: espera 2 s entre um e outro; ensurdecido não ouço, mas os outros sim', async () => {
+    await naChamada();
+    expect(await voz.tocarSom(SOM, { autor: 'EU', local: true })).toBe(true);
+    agora += 1000;
+    expect(voz.podeTocarSom()).toBe(false);
+    expect(await voz.tocarSom(SOM, { autor: 'EU', local: true })).toBe(false);
+    agora += 1000;
+    voz.alternarSurdo();
+    expect(await voz.tocarSom(SOM, { autor: 'EU', local: true })).toBe(true);
+    expect(voz.sonsTocando.size).toBe(1);
+  });
+
+  it('som de outra pessoa que demora para ficar pronto não toca fora de hora', async () => {
+    await naChamada();
+    obterArquivo.mockImplementation(async () => {
+      agora += 3000; // baixando...
+      return new Blob(['x']);
+    });
+    expect(await voz.tocarSom(SOM, { autor: 'ANA' })).toBe(false);
+  });
+
+  it('volume dos sons vai para a saída comum; sair da chamada para tudo', async () => {
+    await naChamada();
+    await voz.tocarSom(SOM, { autor: 'ANA' });
+    await voz.definirVolumeSons(0.4);
+    expect(voz.saidaSons.ganho.gain.value).toBe(0.4);
+    expect(config.get('volumeSons')).toBe(0.4);
+    const [fonte] = voz.sonsTocando;
+    await voz.sair();
+    expect(fonte.stop).toHaveBeenCalled();
+    expect(voz.saidaSons).toBeNull();
   });
 });

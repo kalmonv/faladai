@@ -34,6 +34,9 @@ Cada perfil (`?perfil=`) tem um banco próprio (`faladai-<perfil>`).
 A mensagem carrega só `{ hash, nome, tamanho, mime }`. O conteúdo fica em `arquivos` e é pedido a qualquer
 peer online que o tenha, sendo conferido pelo hash antes de salvar. Limite: 10 arquivos de 100 MB por mensagem.
 
+Os efeitos sonoros seguem o mesmo modelo: o arquivo fica em `arquivos` e o log guarda `som.add`
+(ver [audio.md](audio.md)).
+
 ## Backup
 
 - **Backup completo** (`.faladai`): identidade, log dos grupos escolhidos e, opcionalmente, anexos; cifrado

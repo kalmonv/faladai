@@ -1,19 +1,35 @@
 <script setup>
 // Painel da voz conectada: canal, sair, aviso de "só ouvindo" e botões de câmera, tela, supressão de ruído
-// e efeito de voz (menu com os efeitos; a escolha fica salva entre chamadas).
+// efeito de voz (menu com os efeitos; a escolha fica salva entre chamadas) e efeitos sonoros (soundboard).
 import { onBeforeUnmount, ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { explicarErroMic } from '../util.js';
 import { nomeTecla } from '../teclasVoz.js';
 import { NOME_MOTOR } from '../../app/voz.js';
 import { EFEITOS, NOME_EFEITO } from '../../app/efeitos.js';
+import PainelSons from './PainelSons.vue';
+import DialogoSom from './DialogoSom.vue';
 
 const { app } = usarApp();
 
 const menuEfeito = ref(false);
 const raizEfeito = ref(null);
-const fora = (ev) => menuEfeito.value && !raizEfeito.value?.contains(ev.target) && (menuEfeito.value = false);
-const esc = (ev) => ev.key === 'Escape' && menuEfeito.value && (ev.stopPropagation(), (menuEfeito.value = false));
+const menuSons = ref(false);
+const raizSons = ref(null);
+const adicionandoSom = ref(null); // id do grupo enquanto o diálogo de cadastro está aberto
+const fora = (ev) => {
+  if (menuEfeito.value && !raizEfeito.value?.contains(ev.target)) menuEfeito.value = false;
+  if (menuSons.value && !raizSons.value?.contains(ev.target)) menuSons.value = false;
+};
+const esc = (ev) => {
+  if (ev.key !== 'Escape' || !(menuEfeito.value || menuSons.value)) return;
+  ev.stopPropagation();
+  menuEfeito.value = menuSons.value = false;
+};
+function adicionarSom() {
+  menuSons.value = false;
+  adicionandoSom.value = app.voz.atual?.grupo ?? null;
+}
 document.addEventListener('pointerdown', fora, true);
 document.addEventListener('keydown', esc, true);
 onBeforeUnmount(() => {
@@ -144,7 +160,7 @@ const botao = (ligado, alerta = false) => [
     >
       <span class="icon-[lucide--mic]"></span> {{ v.apertado ? 'Falando…' : `Segure para falar · ${v.tecla}` }}
     </button>
-    <div class="mt-2 flex gap-1.5">
+    <div class="relative mt-2 flex gap-1">
       <button
         type="button"
         :class="botao(v.camera)"
@@ -199,6 +215,21 @@ const botao = (ligado, alerta = false) => [
           </button>
         </div>
       </div>
+      <!-- Sem "relative": o popup se posiciona pela linha inteira de botões. -->
+      <div ref="raizSons" class="flex flex-1">
+        <button
+          type="button"
+          :class="botao(menuSons)"
+          title="Efeitos sonoros: toque um som para todos do canal"
+          aria-haspopup="dialog"
+          :aria-expanded="menuSons"
+          @click="menuSons = !menuSons"
+        >
+          <span class="icon-[lucide--music]"></span> Sons
+        </button>
+        <PainelSons v-if="menuSons" @adicionar="adicionarSom" />
+      </div>
     </div>
+    <DialogoSom v-if="adicionandoSom" :grupo="adicionandoSom" @fechar="adicionandoSom = null" />
   </div>
 </template>

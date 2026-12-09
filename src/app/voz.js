@@ -32,6 +32,16 @@
 // O supressor (e as URLs do .wasm, que só o Vite resolve) é carregado sob demanda: assim este módulo
 // também carrega fora do navegador (o nó sempre ligado, em Node, importa o App inteiro).
 import { criarCadeiaEfeito, efeitoValido, suportaEfeito } from './efeitos.js';
+import { ganhoNormalizado } from './sons.js';
+import { MAX_SOM_MS } from '../core/estado.js';
+
+// Efeitos sonoros (soundboard): cada um toca a própria cópia do arquivo, então quem ouve decide.
+// Os limites abaixo são conferidos aqui, por quem ouve: um app modificado não consegue impô-los aos outros.
+export const INTERVALO_SOM_MS = 1500; // de cada pessoa, no máximo um som a cada tanto (os demais são ignorados)
+const INTERVALO_SOM_LOCAL_MS = 2000; // eu espero um pouco mais, para não ser cortado pela variação da rede
+export const MAX_SONS_JUNTOS = 3;
+const ATRASO_MAX_SOM_MS = 1000; // som que demorou mais que isso para ficar pronto não toca (chegaria fora de hora)
+const CACHE_SONS = 12; // sons decodificados guardados na memória (~1 MB cada); os outros decodificam na hora
 
 const TAXA_RNNOISE = 48000;
 export const MOTORES_RUIDO = ['rnnoise', 'deepfilter'];
@@ -127,6 +137,11 @@ export class Voz extends EventTarget {
     this.suportaEfeito = suportaEf;
     this.erroEfeito = null; // por que o efeito escolhido não pôde ser aplicado (mensagem)
     this.escuta = null; // "ouvir minha voz": { fonte, proprio: { ctx, bruto, cadeia } | null }
+    this.sonsDecodificados = new Map(); // hash -> { buffer, ganho } (ordem de uso: o mais antigo sai primeiro)
+    this.ultimoSom = new Map(); // autor -> quando tocou um som pela última vez (ms)
+    this.sonsTocando = new Set(); // AudioBufferSourceNode
+    this.saidaSons = null; // { ganho, audio } — todos os sons passam por aqui até o alto-falante
+    this.sonsBaixados = new Set(); // hashes já conferidos/baixados nesta chamada
     this.atual = null; // { grupo, canal }
     this.mudo = false;
     this.surdo = false;
@@ -252,6 +267,7 @@ export class Voz extends EventTarget {
 
     this.aplicarMudo();
     this.anunciar(); // dispara 'mudou' na sala -> reconciliar()
+    this.baixarSons();
     this.mudou();
   }
 
@@ -263,6 +279,7 @@ export class Voz extends EventTarget {
     for (const chave of [...this.envios.keys()]) this.pararEnvio(chave);
     for (const chave of [...this.recebidos.keys()]) this.pararRecebido(chave);
     this.pararDeOuvir();
+    this.pararSons();
     this.liberarMicrofone();
     for (const tipo of TIPOS) this.desligarLocal(tipo);
     for (const tipo of SOB_DEMANDA) sala.esquecerPedidos?.(tipo);
@@ -547,6 +564,7 @@ export class Voz extends EventTarget {
   async definirAltoFalante(deviceId) {
     await this.app.config.definir({ altoFalanteId: deviceId || null });
     for (const { audio } of this.recebidos.values()) if (audio) this.aplicarSaida(audio);
+    if (this.saidaSons) this.aplicarSaida(this.saidaSons.audio);
   }
 
   aplicarSaida(audio) {
@@ -797,7 +815,162 @@ export class Voz extends EventTarget {
     if (!this.atual) return;
     this.aplicarMudo();
     this.aplicarAudio();
+    this.baixarSons(); // pode ter chegado um som novo
     this.mudou();
+  }
+
+  // ---------- efeitos sonoros ----------
+
+  /** Volume dos efeitos sonoros (0..1), para todos os sons. */
+  get volumeSons() {
+    const v = this.pref('volumeSons');
+    return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+  }
+
+  /** Ouço os sons tocados pelos outros? */
+  get sonsDosOutros() {
+    return this.pref('sonsDosOutros') !== false;
+  }
+
+  sonsMutadosPorMim(autor) {
+    return (this.pref('sonsMutadosPorMim') ?? []).includes(autor);
+  }
+
+  /** Silencia (ou volta a ouvir) os efeitos sonoros de uma pessoa, só para mim. */
+  async alternarSonsMutadosPorMim(autor) {
+    const lista = this.pref('sonsMutadosPorMim') ?? [];
+    await this.app.config.definir({ sonsMutadosPorMim: lista.includes(autor) ? lista.filter((x) => x !== autor) : [...lista, autor] });
+    this.mudou();
+  }
+
+  async definirVolumeSons(volume) {
+    const v = Math.min(1, Math.max(0, Number(volume) || 0));
+    await this.app.config.definir({ volumeSons: Math.round(v * 100) / 100 });
+    if (this.saidaSons) this.saidaSons.ganho.gain.value = v;
+    this.mudou();
+  }
+
+  async definirSonsDosOutros(ligado) {
+    await this.app.config.definir({ sonsDosOutros: !!ligado });
+    this.mudou();
+  }
+
+  /** Já posso tocar outro som (sem ser ignorado pelos outros)? */
+  podeTocarSom(agora = Date.now()) {
+    return agora - (this.ultimoSom.get(this.app.eu) ?? 0) >= INTERVALO_SOM_LOCAL_MS;
+  }
+
+  /**
+   * Toca um som do grupo (meu, local = true, ou de quem está no canal). Devolve se tocou/vai tocar:
+   * do meu, true também quando estou ensurdecido (os outros ouvem), para o app avisar a sala.
+   */
+  async tocarSom(som, { autor, local = false } = {}) {
+    if (!this.atual || !this.ctx) return false;
+    const agora = Date.now();
+    if (local) {
+      if (!this.podeTocarSom(agora)) return false;
+    } else {
+      if (this.surdo || !this.sonsDosOutros || this.calado(autor) || this.sonsMutadosPorMim(autor)) return false;
+      if (agora - (this.ultimoSom.get(autor) ?? 0) < INTERVALO_SOM_MS) return false;
+    }
+    this.ultimoSom.set(autor, agora);
+    let pronto;
+    try {
+      pronto = await this.carregarSom(som);
+    } catch (err) {
+      if (local) throw err;
+      return false;
+    }
+    if (!this.atual) return false;
+    // O de outra pessoa que demorou para ficar pronto (ex.: ainda baixando) não toca: chegaria fora de hora.
+    if (!local && Date.now() - agora > ATRASO_MAX_SOM_MS) return false;
+    if (this.surdo) return local;
+    if (this.sonsTocando.size >= MAX_SONS_JUNTOS) return local;
+    this.reproduzir(pronto);
+    return true;
+  }
+
+  /** Decodifica um som (baixando o arquivo, se preciso). Guarda os últimos CACHE_SONS na memória. */
+  async carregarSom(som) {
+    const cache = this.sonsDecodificados.get(som.hash);
+    if (cache) {
+      this.sonsDecodificados.delete(som.hash);
+      this.sonsDecodificados.set(som.hash, cache); // vai para o fim: usado agora
+      return cache;
+    }
+    const ctx = this.ctx;
+    const blob = await this.app.obterArquivo(this.atual.grupo, { hash: som.hash, nome: som.nome, tamanho: som.tamanho, mime: som.mime });
+    const buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const canais = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+    const pronto = { buffer, ganho: ganhoNormalizado(canais) };
+    if (this.ctx !== ctx) return pronto;
+    this.sonsDecodificados.set(som.hash, pronto);
+    while (this.sonsDecodificados.size > CACHE_SONS) this.sonsDecodificados.delete(this.sonsDecodificados.keys().next().value);
+    return pronto;
+  }
+
+  /** Saída comum dos sons: GainNode (volume dos sons) -> <audio>, que respeita o alto-falante escolhido. */
+  prepararSaidaSons() {
+    if (this.saidaSons) return this.saidaSons;
+    const ganho = this.ctx.createGain();
+    ganho.gain.value = this.volumeSons;
+    const destino = this.ctx.createMediaStreamDestination();
+    ganho.connect(destino);
+    const audio = new Audio();
+    audio.srcObject = destino.stream;
+    this.aplicarSaida(audio);
+    tocar(audio);
+    this.saidaSons = { ganho, audio };
+    return this.saidaSons;
+  }
+
+  reproduzir({ buffer, ganho }) {
+    const saida = this.prepararSaidaSons();
+    const fonte = this.ctx.createBufferSource();
+    fonte.buffer = buffer;
+    const normalizar = this.ctx.createGain();
+    normalizar.gain.value = ganho;
+    fonte.connect(normalizar);
+    normalizar.connect(saida.ganho);
+    this.sonsTocando.add(fonte);
+    fonte.onended = () => {
+      this.sonsTocando.delete(fonte);
+      normalizar.disconnect();
+    };
+    fonte.start(0, 0, MAX_SOM_MS / 1000); // corta em 5 s, mesmo que o arquivo seja maior
+  }
+
+  /** Para os sons e solta a saída (ao sair da chamada). */
+  pararSons() {
+    for (const f of this.sonsTocando) {
+      try {
+        f.stop();
+      } catch {}
+    }
+    this.sonsTocando.clear();
+    if (this.saidaSons) {
+      this.saidaSons.audio.pause();
+      this.saidaSons.audio.srcObject = null;
+      this.saidaSons = null;
+    }
+    this.sonsDecodificados.clear();
+    this.ultimoSom.clear();
+    this.sonsBaixados.clear();
+  }
+
+  /** Baixa (sem decodificar) os sons do grupo que ainda não estão no aparelho, para tocarem na hora. */
+  baixarSons() {
+    if (!this.atual) return;
+    const grupo = this.atual.grupo;
+    const s = this.app.grupos?.get(grupo)?.estado;
+    if (!s?.sonsAtivos) return;
+    for (const som of s.sons?.values() ?? []) {
+      if (this.sonsBaixados.has(som.hash)) continue;
+      this.sonsBaixados.add(som.hash);
+      this.app
+        .obterArquivo?.(grupo, { hash: som.hash, nome: som.nome, tamanho: som.tamanho, mime: som.mime })
+        ?.catch?.(() => this.sonsBaixados.delete(som.hash)); // ninguém online com o arquivo: tenta de novo depois
+    }
   }
 
   // ---------- apertar para falar ----------

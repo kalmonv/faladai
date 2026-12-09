@@ -104,7 +104,7 @@ describe('interface (fumaça)', () => {
     expect(html2).toContain('href="https://exemplo.com"');
     expect(html2).toContain('@Ana');
     expect(html2).toContain('icon-[lucide--pin]');
-    for (const t of ['Turma', 'olá, ', 'respondendo', '👍', 'nota.txt', 'Copiar convite', 'ONLINE', 'Aprovar novos membros', 'Disponível']) {
+    for (const t of ['Turma', 'olá, ', 'respondendo', '👍', 'nota.txt', 'Copiar convite', 'ONLINE', 'Aprovar novos membros', 'Efeitos sonoros na voz', 'Disponível']) {
       expect(html).toContain(t);
     }
   });
@@ -117,7 +117,7 @@ describe('interface (fumaça)', () => {
     ui.estado.menuVoz.value = { grupo: id, canal: 'voz', autor: 'B'.repeat(43), x: 10, y: 10 };
     const html = await render(app);
     ui.estado.menuVoz.value = null;
-    for (const t of ['Volume (só para você)', '100%', 'Silenciar para mim', 'MODERAÇÃO', 'Silenciar para todos', 'Desconectar da voz']) {
+    for (const t of ['Volume (só para você)', '100%', 'Silenciar para mim', 'Silenciar efeitos para mim', 'MODERAÇÃO', 'Silenciar para todos', 'Desconectar da voz']) {
       expect(html).toContain(t);
     }
   });
@@ -153,6 +153,7 @@ describe('interface (fumaça)', () => {
       ['backup', 'Backup completo (arquivo)'],
       ['voz', 'Supressão de ruído'],
       ['voz', 'Ouvir minha voz'],
+      ['voz', 'Tocar os efeitos sonoros dos outros'],
       ['conexao', 'Trackers'],
       ['armazenamento', 'Download automático'],
     ]) {
@@ -160,5 +161,38 @@ describe('interface (fumaça)', () => {
       expect(await render(app)).toContain(texto);
     }
     ui.estado.configuracoes.value = null;
+  });
+});
+
+describe('interface: efeitos sonoros (fumaça)', () => {
+  async function renderizar(app, caminho, props = {}) {
+    const comp = (await import(caminho)).default;
+    const vue = createSSRApp(comp, props);
+    ui.contexto.proverApp(vue, app);
+    const avisos = [];
+    vue.config.warnHandler = (msg) => avisos.push(msg);
+    vue.config.errorHandler = (err) => {
+      throw err;
+    };
+    const html = await renderToString(vue);
+    expect(avisos).toEqual([]);
+    return html;
+  }
+
+  it('painel de voz com o botão Sons, grade de sons e diálogo de cadastro', async () => {
+    const app = await novoApp();
+    await app.criarIdentidade('Ana');
+    const g = await app.criarGrupo('Turma');
+    await app.adicionarSom(g, { blob: new Blob(['x'], { type: 'audio/ogg' }), mime: 'audio/ogg', duracao: 1000 }, { nome: 'Buzina', emoji: '📯' });
+    app.voz.atual = { grupo: g, canal: 'voz' };
+
+    expect(await renderizar(app, '../src/ui/principal/PainelVoz.vue')).toContain('Sons');
+    const grade = await renderizar(app, '../src/ui/principal/PainelSons.vue');
+    for (const t of ['EFEITOS SONOROS', 'Buzina', '📯', 'Adicionar som', '1/50']) expect(grade).toContain(t);
+    expect(await renderizar(app, '../src/ui/principal/DialogoSom.vue', { grupo: g })).toContain('Adicionar efeito sonoro');
+
+    await app.definirSonsAtivos(g, false);
+    expect(await renderizar(app, '../src/ui/principal/PainelSons.vue')).toContain('O dono desligou');
+    app.voz.atual = null;
   });
 });

@@ -103,6 +103,9 @@ class SalaFalsa extends EventTarget {
   participantesVoz() {
     return [];
   }
+  tocarSom(canal, hash) {
+    for (const v of this.vizinhos()) v.dispatchEvent(new CustomEvent('som', { detail: { peerId: this.eu, autor: this.eu, canal, hash } }));
+  }
   expulsarVoz(alvo, canal) {
     for (const v of this.vizinhos()) {
       if (v.podeModerar(this.eu, alvo)) v.dispatchEvent(new CustomEvent('expulsoVoz', { detail: { alvo, canal, por: this.eu } }));
@@ -929,4 +932,96 @@ describe('Fotografia do estado no App', () => {
     expect(g2.estado.total).toBe(g2.entradas.length);
     denovo.desconectar(g2);
   }, 30_000);
+});
+
+describe('App: efeitos sonoros', () => {
+  const preparado = (texto = 'som') => ({ blob: new Blob([texto], { type: 'audio/ogg' }), mime: 'audio/ogg', duracao: 1200 });
+
+  async function turma() {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma', { aprovacao: false });
+    const bia = await pessoa(rede, 'Bia');
+    await bia.entrarPorConvite(ana.convite(g));
+    await rede.ocioso();
+    return { rede, ana, bia, g };
+  }
+
+  it('qualquer membro cadastra; os outros veem e baixam pelo hash; só quem cadastrou ou admin apaga', async () => {
+    const { rede, ana, bia, g } = await turma();
+    await bia.adicionarSom(g, preparado('buzina'), { nome: 'Buzina', emoji: '📯' });
+    await rede.ocioso();
+
+    const [som] = ana.sonsDe(g).lista;
+    expect(som).toMatchObject({ nome: 'Buzina', emoji: '📯', autor: bia.eu, duracao: 1200, meu: false, podeApagar: true }); // Ana é dona
+    expect(bia.sonsDe(g).lista[0]).toMatchObject({ meu: true, podeApagar: true });
+    expect(await (await ana.obterArquivo(g, som)).text()).toBe('buzina');
+    expect(ana.hashesDeAnexos([g]).has(som.hash)).toBe(true); // entra no backup
+
+    await expect(bia.adicionarSom(g, preparado('buzina'), { nome: 'De novo' })).rejects.toThrow('já está no grupo');
+    await ana.adicionarSom(g, preparado('sino'), { nome: 'Sino' });
+    await rede.ocioso();
+    const sino = bia.sonsDe(g).lista.find((s) => s.nome === 'Sino');
+    expect(sino.podeApagar).toBe(false);
+    expect(() => bia.removerSom(g, sino.hash)).toThrow('admin');
+
+    await ana.removerSom(g, som.hash);
+    await rede.ocioso();
+    expect(bia.sonsDe(g).lista.map((s) => s.nome)).toEqual(['Sino']);
+  });
+
+  it('recusa nome vazio, formato e tamanho inválidos antes de publicar', async () => {
+    const { ana, g } = await turma();
+    await expect(ana.adicionarSom(g, preparado(), { nome: '  ' })).rejects.toThrow('nome');
+    await expect(ana.adicionarSom(g, { ...preparado(), mime: 'video/mp4' }, { nome: 'X' })).rejects.toThrow('Formato');
+    await expect(ana.adicionarSom(g, { ...preparado(), duracao: 6000 }, { nome: 'X' })).rejects.toThrow('5 s');
+    const grande = { blob: new Blob([new Uint8Array(400 * 1024)]), mime: 'audio/wav', duracao: 1000 };
+    await expect(ana.adicionarSom(g, grande, { nome: 'X' })).rejects.toThrow('KB');
+    expect(ana.sonsDe(g).lista).toEqual([]);
+  });
+
+  it('o dono desliga os sons no grupo: ninguém cadastra nem toca; membro comum não desliga', async () => {
+    const { rede, ana, bia, g } = await turma();
+    await bia.adicionarSom(g, preparado(), { nome: 'Buzina' });
+    await rede.ocioso();
+    await expect(bia.definirSonsAtivos(g, false)).rejects.toThrow('dono');
+
+    await ana.definirSonsAtivos(g, false);
+    await rede.ocioso();
+    expect(bia.sonsDe(g).ativos).toBe(false);
+    await expect(bia.adicionarSom(g, preparado('outro'), { nome: 'Outro' })).rejects.toThrow('desligou');
+    bia.voz.atual = { grupo: g, canal: 'voz' };
+    await expect(bia.tocarSom(bia.sonsDe(g).lista[0].hash)).rejects.toThrow('desligou');
+  });
+
+  it('tocar: toca aqui, avisa quem está no canal, e quem foi silenciado por um admin não é ouvido', async () => {
+    const { rede, ana, bia, g } = await turma();
+    await ana.adicionarSom(g, preparado(), { nome: 'Buzina' });
+    await rede.ocioso();
+    const { hash } = ana.sonsDe(g).lista[0];
+    for (const app of [ana, bia]) {
+      app.voz.atual = { grupo: g, canal: 'voz' };
+      app.voz.tocarSom = vi.fn(async () => true);
+    }
+
+    await ana.tocarSom(hash);
+    expect(ana.voz.tocarSom).toHaveBeenCalledWith(expect.objectContaining({ hash }), { autor: ana.eu, local: true });
+    expect(bia.voz.tocarSom).toHaveBeenCalledWith(expect.objectContaining({ hash }), expect.objectContaining({ autor: ana.eu }));
+
+    // Bia em outro canal: não ouve.
+    bia.voz.tocarSom.mockClear();
+    bia.voz.atual = { grupo: g, canal: 'outro' };
+    ana.voz.ultimoSom.clear();
+    await ana.tocarSom(hash);
+    expect(bia.voz.tocarSom).not.toHaveBeenCalled();
+
+    // Ana silencia a Bia: a Bia não consegue tocar e o que chegar dela não toca.
+    bia.voz.atual = { grupo: g, canal: 'voz' };
+    await ana.silenciarVoz(g, bia.eu);
+    await rede.ocioso();
+    await expect(bia.tocarSom(hash)).rejects.toThrow('silenciou');
+    ana.voz.tocarSom.mockClear();
+    ana.aoReceberSom(ana.grupos.get(g), { autor: bia.eu, canal: 'voz', hash });
+    expect(ana.voz.tocarSom).not.toHaveBeenCalled();
+  });
 });

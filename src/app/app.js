@@ -7,7 +7,7 @@ import { Relogio, ler as lerHlc, formatar as formatarHlc } from '../core/relogio
 import { criarEntrada, validarEntrada } from '../core/entrada.js';
 import {
   construirEstado, avancarEstado, restoDaFotografia, estadoVazio, emojiValido, statusDe, ehAdmin, podeModerar, canaisVisiveis, nomeDe,
-  MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO,
+  MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO, MAX_SONS, MAX_SOM_BYTES, MAX_SOM_MS, MIMES_SOM,
 } from '../core/estado.js';
 import { mencionaA, textoSimples } from '../core/mencoes.js';
 import { curta } from '../core/identidade.js';
@@ -257,13 +257,15 @@ export class App extends EventTarget {
 
   // ---------- backup completo (arquivo .faladai) ----------
 
-  /** Hashes dos anexos das mensagens (não apagadas) dos grupos indicados. */
+  /** Hashes dos anexos das mensagens (não apagadas) e dos efeitos sonoros dos grupos indicados. */
   hashesDeAnexos(gruposIds) {
     const hashes = new Set();
     for (const id of gruposIds) {
-      for (const m of this.grupos.get(id)?.estado.msgPorId.values() ?? []) {
+      const s = this.grupos.get(id)?.estado;
+      for (const m of s?.msgPorId.values() ?? []) {
         if (!m.apagado) for (const a of m.anexos ?? []) hashes.add(a.hash);
       }
+      for (const som of s?.sons?.values() ?? []) hashes.add(som.hash);
     }
     return hashes;
   }
@@ -511,6 +513,7 @@ export class App extends EventTarget {
     sala.addEventListener('mudou', () => this.avisar());
     sala.addEventListener('resumo', (ev) => this.aoReceberResumo(g, ev.detail.r, ev.detail.autor));
     if (!extra.soMembros) sala.addEventListener('expulsoVoz', (ev) => this.aoExpulsarVoz(g, ev.detail));
+    if (!extra.soMembros) sala.addEventListener('som', (ev) => this.aoReceberSom(g, ev.detail));
     sala.iniciar().catch((err) => console.warn('[app] sala', err));
     return sala;
   }
@@ -1052,6 +1055,86 @@ export class App extends EventTarget {
     if (alvo !== this.eu || this.voz.atual?.grupo !== g.id || this.voz.atual?.canal !== canal) return;
     this.voz.sair().catch(() => {});
     this.dispatchEvent(new CustomEvent('expulsoVoz', { detail: { grupo: g.id, canal, por: nomeDe(g.estado, por) ?? curta(por) } }));
+  }
+
+  // ---------- efeitos sonoros (soundboard) ----------
+  //
+  // O som é um anexo (pelo hash) + `som.add` no log. Tocar = avisar a sala; cada um toca a própria cópia
+  // (app/voz.js decide se toca: limites, silenciados, volume). O preparo do arquivo fica em app/sons.js.
+
+  /** Sons do grupo e se estão ligados: { ativos, lista: [{ hash, nome, emoji, ..., meu, podeApagar }] }. */
+  sonsDe(grupoId) {
+    const s = this.grupos.get(grupoId)?.estado;
+    if (!s?.pronto) return { ativos: false, lista: [] };
+    const admin = ehAdmin(s, this.eu);
+    return {
+      ativos: s.sonsAtivos,
+      lista: [...s.sons.values()].map((som) => ({ ...som, meu: som.autor === this.eu, podeApagar: som.autor === this.eu || admin })),
+    };
+  }
+
+  /**
+   * Cadastra um som no grupo. `preparado` vem de prepararSom() (app/sons.js): { blob, mime, duracao (ms) }.
+   * O arquivo fica guardado como "enviado" (nunca é limpo) e os outros baixam pelo hash.
+   */
+  async adicionarSom(grupoId, { blob, mime, duracao }, { nome, emoji = null } = {}) {
+    const g = this.grupos.get(grupoId);
+    if (!g?.estado.pronto) throw new Error('Grupo desconhecido');
+    const s = g.estado;
+    if (!s.sonsAtivos) throw new Error('O dono desligou os efeitos sonoros neste grupo');
+    if (s.sons.size >= MAX_SONS) throw new Error(`O grupo já tem o máximo de ${MAX_SONS} sons`);
+    nome = (nome ?? '').trim();
+    if (!nome || nome.length > 32) throw new Error('Dê ao som um nome de até 32 letras');
+    if (emoji && !emojiValido(emoji)) throw new Error('Emoji inválido');
+    if (!MIMES_SOM.includes(mime)) throw new Error('Formato de áudio não suportado');
+    if (!blob?.size || blob.size > MAX_SOM_BYTES) throw new Error(`O som passa de ${MAX_SOM_BYTES / 1024} KB`);
+    if (!Number.isInteger(duracao) || duracao <= 0 || duracao > MAX_SOM_MS) throw new Error(`O som passa de ${MAX_SOM_MS / 1000} s`);
+    const hash = await hashDe(blob);
+    if (s.sons.has(hash)) throw new Error(`Este som já está no grupo ("${s.sons.get(hash).nome}")`);
+    const existente = await this.db.arquivos.get(hash);
+    if (!existente) await this.db.arquivos.put({ hash, blob: new Blob([blob], { type: mime }), mime, nome, origem: 'enviado' });
+    else if (existente.origem !== 'enviado') await this.db.arquivos.update(hash, { origem: 'enviado' });
+    return this.publicar(grupoId, 'som.add', { hash, nome, emoji: emoji || null, mime, tamanho: blob.size, duracao });
+  }
+
+  /** Apaga um som do grupo (quem cadastrou ou um admin). */
+  removerSom(grupoId, hash) {
+    const s = this.grupos.get(grupoId)?.estado;
+    const som = s?.sons.get(hash);
+    if (!som) throw new Error('Som não encontrado');
+    if (som.autor !== this.eu && !ehAdmin(s, this.eu)) throw new Error('Só quem cadastrou o som ou um admin pode apagá-lo');
+    return this.publicar(grupoId, 'som.remover', { hash });
+  }
+
+  /** O dono liga/desliga os efeitos sonoros no grupo. */
+  async definirSonsAtivos(grupoId, ativos) {
+    this.exigirDono(grupoId);
+    if (this.grupos.get(grupoId).estado.sonsAtivos === !!ativos) return null;
+    return this.publicar(grupoId, 'grupo.sons', { ativos: !!ativos });
+  }
+
+  /** Toca um som do grupo no canal de voz em que estou: aqui e para quem está no canal. */
+  async tocarSom(hash) {
+    const atual = this.voz.atual;
+    const g = atual && this.grupos.get(atual.grupo);
+    if (!g) throw new Error('Entre num canal de voz para tocar sons');
+    const som = g.estado.sons.get(hash);
+    if (!som) throw new Error('Som não encontrado');
+    if (!g.estado.sonsAtivos) throw new Error('O dono desligou os efeitos sonoros neste grupo');
+    if (this.voz.silenciado) throw new Error('Um admin silenciou você nesta voz');
+    if (!this.voz.podeTocarSom()) throw new Error('Espere um pouco para tocar outro som');
+    const tocou = await this.voz.tocarSom(som, { autor: this.eu, local: true });
+    if (tocou) g.sala?.tocarSom?.(atual.canal, hash);
+    return tocou;
+  }
+
+  /** Alguém do meu canal de voz tocou um som. */
+  aoReceberSom(g, { peerId, autor, canal, hash }) {
+    const atual = this.voz.atual;
+    if (atual?.grupo !== g.id || atual.canal !== canal || !g.estado.sonsAtivos) return;
+    const som = g.estado.sons.get(hash);
+    if (!som || this.silenciadoNaVoz(g.id, autor)) return;
+    this.voz.tocarSom(som, { autor, peerId }).catch(() => {});
   }
 
   // ---------- consultas para a interface ----------

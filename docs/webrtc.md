@@ -22,7 +22,7 @@ Não há servidor de aplicação: cada grupo é uma sala em **malha completa** (
 
 | Canal | Uso |
 | --- | --- |
-| Mensagens de dados | Sincronização do log, prova de identidade, presença, "digitando…", status |
+| Mensagens de dados | Sincronização do log, prova de identidade, presença, "digitando…", status, aviso de efeito sonoro |
 | `sendFile` | Anexos e fotos de perfil, pedidos a qualquer peer que os tenha |
 | `sendMedia` | Áudio, câmera e tela (ver [audio.md](audio.md) e [video.md](video.md)) |
 

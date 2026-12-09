@@ -104,6 +104,11 @@ Cada `?perfil=` tem identidade e banco próprios:
   aplicados depois da supressão de ruído e salvos entre chamadas; "Ouvir minha voz" nas configurações para testar
   (`src/app/efeitos.js`, tom em `src/app/tom.worklet.js`; detalhes em [docs/audio.md](docs/audio.md)).
 
+- **Efeitos sonoros (soundboard)**: botão **Sons** no painel de voz. Qualquer membro cadastra sons de até 5 s
+  (arquivo ou gravação); o arquivo vai como anexo e o log guarda `som.add`. Tocar manda só um aviso
+  (`{ t: 'som' }`) a quem está no canal, e cada um toca a própria cópia — com os limites conferidos por quem
+  ouve. O dono liga/desliga no grupo; cada um pode silenciar os efeitos de uma pessoa só para si.
+
 - **Conversa**:
   - *Não lidas*: guardadas só no aparelho (`lidas` na config: o hlc da última mensagem lida por canal).
     Bolinha no grupo e no canal, número vermelho para menções, linha "NOVAS" ao abrir o canal, contador no título

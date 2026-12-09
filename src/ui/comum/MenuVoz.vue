@@ -21,6 +21,7 @@ const info = doApp(() => {
     nome: nomeNoGrupo(estado, m.autor),
     volume: Math.round(app.voz.volumeDe(m.autor) * 100),
     mutado: app.voz.mutadoPorMim(m.autor),
+    sonsMutados: app.voz.sonsMutadosPorMim(m.autor),
     silenciado: app.silenciadoNaVoz(m.grupo, m.autor),
     moderar: podeModerar(estado, app.eu, m.autor),
     naVoz: app.participantesVoz(m.grupo, m.canal).some((p) => p.autor === m.autor),
@@ -50,6 +51,7 @@ const volume = computed({
 });
 
 const alternarMutado = () => agir(() => app.voz.alternarMutadoPorMim(menuVoz.value.autor));
+const alternarSons = () => agir(() => app.voz.alternarSonsMutadosPorMim(menuVoz.value.autor));
 function silenciar() {
   const { grupo, autor } = menuVoz.value;
   agir(() => app.silenciarVoz(grupo, autor, !info.value.silenciado));
@@ -92,6 +94,17 @@ const item = 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-
     <button type="button" role="menuitemcheckbox" :aria-checked="info.mutado" :class="item" @click="alternarMutado">
       <span :class="info.mutado ? 'icon-[lucide--volume-2]' : 'icon-[lucide--volume-x]'"></span>
       <span class="flex-1">{{ info.mutado ? 'Voltar a ouvir' : 'Silenciar para mim' }}</span>
+    </button>
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      :aria-checked="info.sonsMutados"
+      :class="item"
+      title="Não tocar os efeitos sonoros (soundboard) que esta pessoa tocar. O efeito de voz dela vem embutido na voz e não dá para tirar."
+      @click="alternarSons"
+    >
+      <span :class="info.sonsMutados ? 'icon-[lucide--music]' : 'icon-[lucide--bell-off]'"></span>
+      <span class="flex-1">{{ info.sonsMutados ? 'Voltar a ouvir efeitos' : 'Silenciar efeitos para mim' }}</span>
     </button>
     <template v-if="info.moderar">
       <div class="mx-2 my-1 border-t border-fundo-3" />

@@ -74,7 +74,7 @@ const secoes = computed(() => {
       ),
     });
   }
-  return { lista, souDono, aprovacao: est.aprovacao };
+  return { lista, souDono, aprovacao: est.aprovacao, sonsAtivos: est.sonsAtivos };
 });
 
 // Quem está comigo no canal de voz deste grupo: chave pública -> chave de voz ('eu' ou peerId),
@@ -91,6 +91,12 @@ async function mudarAprovacao(ev) {
   const c = ev.target;
   await agir(() => app.definirAprovacao(props.g.id, c.checked));
   c.checked = estado.value.aprovacao; // volta se falhou
+}
+
+async function mudarSons(ev) {
+  const c = ev.target;
+  await agir(() => app.definirSonsAtivos(props.g.id, c.checked));
+  c.checked = estado.value.sonsAtivos;
 }
 </script>
 
@@ -151,6 +157,14 @@ async function mudarAprovacao(ev) {
       >
         <input type="checkbox" class="accent-destaque" :checked="secoes.aprovacao" @change="mudarAprovacao" />
         <span>Aprovar novos membros</span>
+      </label>
+      <label
+        v-if="secoes.souDono"
+        class="mx-4 -mt-2 flex cursor-pointer items-center gap-2 text-[13px] text-texto-fraco"
+        title="Permite tocar efeitos sonoros (soundboard) nos canais de voz"
+      >
+        <input type="checkbox" class="accent-destaque" :checked="secoes.sonsAtivos" @change="mudarSons" />
+        <span>Efeitos sonoros na voz</span>
       </label>
     </template>
   </aside>

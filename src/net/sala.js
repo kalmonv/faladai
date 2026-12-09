@@ -17,6 +17,8 @@
 //   { t: 'voz-ver', canal, tipos } — só para um peer: "de você, neste canal, quero estas mídias sob demanda"
 //                                                    (ex.: ['tela']; [] = nada). É o estado inteiro, não um evento.
 //   { t: 'voz-expulsar', alvo, canal } — um admin tirou alguém do canal de voz (vale se o.podeModerar(autor, alvo))
+//   { t: 'som', canal, hash }     — toquei um efeito sonoro neste canal de voz (cada um toca a sua cópia do arquivo;
+//                                    só vai para quem está no canal e é repassado como evento 'som' desta sala)
 //   { t: 'resumo', r }            — o que tenho do log (ver core/sync.js)
 //   { t: 'entradas', e: [...] }   — entradas do log
 //   { t: 'pedir-arquivo', hash }  — pede um anexo; resposta { ok } e, se ok, o arquivo chega via sendFile
@@ -305,6 +307,13 @@ export class Sala extends EventTarget {
         if (!a.completo || !HASH_RE.test(d.alvo ?? '') || !CANAL_RE.test(d.canal ?? '')) return;
         if (!this.podeModerar(a.autor, d.alvo)) return;
         return this.aplicarExpulsaoVoz(d.alvo, d.canal, a.autor);
+      case 'som': {
+        // Só de quem está (para mim) naquele canal de voz; o resto das regras fica com quem toca (app/voz.js).
+        if (!a.completo || !HASH_RE.test(d.hash ?? '') || !CANAL_RE.test(d.canal ?? '')) return;
+        if (this.presenca.get(peer.id)?.voz !== d.canal) return;
+        this.dispatchEvent(new CustomEvent('som', { detail: { peerId: peer.id, autor: a.autor, canal: d.canal, hash: d.hash } }));
+        return;
+      }
       case 'resumo': {
         if (d.r && typeof d.r === 'object') this.dispatchEvent(new CustomEvent('resumo', { detail: { r: d.r, autor: a.autor } }));
         const lista = faltantes(await this.obterEntradas(a.autor), d.r);
@@ -404,6 +413,15 @@ export class Sala extends EventTarget {
     const msg = { t: 'voz', ...this.minhaVoz };
     if (this.pl) for (const peer of this.pl.peers.values()) if (this.auth.get(peer.id)?.completo) this.enviar(peer, msg);
     this.mudou();
+  }
+
+  /** Avisa quem está no canal de voz que toquei um efeito sonoro. */
+  tocarSom(canal, hash) {
+    if (!this.pl || !CANAL_RE.test(canal ?? '') || !HASH_RE.test(hash ?? '')) return;
+    for (const [peerId, p] of this.presenca) {
+      const peer = this.pl.peers.get(peerId);
+      if (peer && p.voz === canal && this.auth.get(peerId)?.completo) this.enviar(peer, { t: 'som', canal, hash });
+    }
   }
 
   /** Tira alguém de um canal de voz (quem chama já conferiu a permissão). */

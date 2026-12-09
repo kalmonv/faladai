@@ -6,6 +6,7 @@ import Bloco from '../comum/Bloco.vue';
 import Interruptor from '../comum/Interruptor.vue';
 import Dispositivos from './Dispositivos.vue';
 import EfeitoVoz from './EfeitoVoz.vue';
+import SonsVoz from './SonsVoz.vue';
 import ModoMic from './ModoMic.vue';
 import SensibilidadeMic from './SensibilidadeMic.vue';
 
@@ -70,6 +71,7 @@ const filtro = doApp(() => {
     </p>
   </Bloco>
   <EfeitoVoz />
+  <SonsVoz />
   <Bloco titulo="Dispositivos">
     <Dispositivos />
   </Bloco>

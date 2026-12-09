@@ -22,6 +22,10 @@ export function padroes() {
     limiarMic: null, // sensibilidade: null = automática (sempre transmite); número = limiar em dB
     volumes: {}, // { [chave pública]: 0..2 } volume de cada pessoa, só para mim (1 = normal)
     mutadosPorMim: [], // chaves públicas que eu não quero ouvir
+    // Efeitos sonoros (soundboard)
+    volumeSons: 1, // 0..1, para todos os sons (cada som já é normalizado ao tocar)
+    sonsDosOutros: true, // false = não toco os sons dos outros (os meus continuam indo para eles)
+    sonsMutadosPorMim: [], // chaves públicas cujos sons eu não quero ouvir
     // Conexão
     trackersExtras: [], // somados aos padrão; nunca os substituem
     usarIcePadrao: true,

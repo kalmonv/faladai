@@ -61,6 +61,24 @@ Se um efeito não puder rodar ao entrar na chamada, a voz sai normal e o botão 
 **Ouvir minha voz** (nas configurações) toca nos alto-falantes o que os outros ouvem. Na chamada usa o microfone
 dela; fora, abre um microfone só para a prévia (sem a supressão por IA). Use fone.
 
+## Efeitos sonoros (soundboard)
+
+Botão **Sons** no painel de voz: grade com os sons do grupo, "Adicionar som" (arquivo ou gravação do microfone)
+e volume dos sons. Código: `src/app/sons.js` (preparo e gravação), `src/app/voz.js` (reprodução) e `src/app/app.js`.
+
+- **Cadastro**: qualquer membro. O arquivo vai como anexo (pelo hash) e o log guarda `som.add` com nome, emoji,
+  formato, tamanho e duração. Até 50 sons por grupo, 5 s e 300 KB cada. Arquivo maior que isso, mais longo ou de
+  outro formato vira um WAV mono 22 kHz com os primeiros 5 s. Quem cadastrou ou um admin apaga (`som.remover`).
+- **Tocar**: quem clica toca na hora e manda `{ t: 'som', canal, hash }` só para quem está no canal (fora do log).
+  Cada um toca a própria cópia do arquivo: qualidade total, sem passar pelo Opus nem pelo apertar para falar.
+  Os sons do grupo são baixados ao entrar no canal; um som que demorar mais de 1 s para ficar pronto não toca.
+- **Regras conferidas por quem ouve**: corte em 5 s, no máximo 1 som a cada 1,5 s por pessoa e 3 ao mesmo tempo,
+  volume normalizado na hora de tocar (ninguém impõe um som estourado). Não tocam sons de quem foi silenciado
+  (por um admin ou por mim), nem com "ensurdecer".
+- **Controles**: o dono liga/desliga no grupo (`grupo.sons`, coluna de membros); cada um ajusta o volume dos sons,
+  desliga os sons dos outros (Configurações → Voz e vídeo) ou usa **Silenciar efeitos para mim** no menu de
+  uma pessoa (clique no nome dela no canal de voz).
+
 ## Controles do usuário
 
 - **Modo de entrada**: detecção de voz ou **apertar para falar** (tecla configurável; no celular, botão
