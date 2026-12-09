@@ -315,8 +315,92 @@ describe('Voz: supressão de ruído (RNNoise)', () => {
     expect(voz.filtroAtivo).toBe(false);
     expect(voz.erroFiltro).toBe('wasm não carregou');
     expect(voz.local.audio).toBe(bruto);
-    expect(bruto.track.applyConstraints).toHaveBeenCalledWith({ noiseSuppression: true });
+    expect(bruto.track.applyConstraints).toHaveBeenCalledWith(expect.objectContaining({ noiseSuppression: true, autoGainControl: true }));
     expect(sala.enviados).toEqual([{ peerId: 'p1', tipo: 'audio' }]);
+  });
+
+  it('usa o RNNoise por padrão', async () => {
+    const { criar } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    getUserMedia.mockResolvedValue(streamFalso());
+
+    await voz.entrar('g', 'sala');
+
+    expect(voz.motorRuido).toBe('rnnoise');
+    expect(criar.mock.calls[0][2]).toBe('rnnoise');
+    expect(voz.motorAtivo).toBe('rnnoise');
+    expect(opcoesAudio()).toMatchObject({ autoGainControl: true });
+  });
+
+  it('DeepFilterNet escolhido: filtra com ele e desliga também o ganho automático do navegador', async () => {
+    config.valores.motorRuido = 'deepfilter';
+    const { criar, criados } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    getUserMedia.mockResolvedValue(streamFalso());
+
+    await voz.entrar('g', 'sala');
+
+    expect(criar).toHaveBeenCalledTimes(1);
+    expect(criar.mock.calls[0][2]).toBe('deepfilter');
+    expect(voz.motorAtivo).toBe('deepfilter');
+    expect(voz.erroFiltro).toBeNull();
+    expect(opcoesAudio()).toMatchObject({ noiseSuppression: false, autoGainControl: false, echoCancellation: true });
+    expect(voz.local.audio).toBe(criados[0].stream);
+  });
+
+  it('se o DeepFilterNet falhar, cai para o RNNoise e religa o ganho do navegador', async () => {
+    config.valores.motorRuido = 'deepfilter';
+    const { criar: criarOk, criados } = filtroFalso();
+    const criar = vi.fn(async (ctx, entrada, motor) => {
+      if (motor === 'deepfilter') throw new Error('modelo não baixou');
+      return criarOk(ctx, entrada, motor);
+    });
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    const bruto = streamFalso();
+    getUserMedia.mockResolvedValue(bruto);
+
+    await voz.entrar('g', 'sala');
+
+    expect(criar.mock.calls.map((c) => c[2])).toEqual(['deepfilter', 'rnnoise']);
+    expect(voz.filtroAtivo).toBe(true);
+    expect(voz.motorAtivo).toBe('rnnoise');
+    expect(voz.erroFiltro).toBe('modelo não baixou');
+    expect(voz.local.audio).toBe(criados[0].stream);
+    expect(bruto.track.applyConstraints).toHaveBeenCalledWith(expect.objectContaining({ noiseSuppression: false, autoGainControl: true }));
+  });
+
+  it('navegador sem suporte ao DeepFilterNet: usa o RNNoise direto e explica o motivo', async () => {
+    config.valores.motorRuido = 'deepfilter';
+    const { criar } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: (m) => m === 'rnnoise' });
+    getUserMedia.mockResolvedValue(streamFalso());
+
+    await voz.entrar('g', 'sala');
+
+    expect(criar.mock.calls.map((c) => c[2])).toEqual(['rnnoise']);
+    expect(opcoesAudio()).toMatchObject({ autoGainControl: true });
+    expect(voz.motorAtivo).toBe('rnnoise');
+    expect(voz.erroFiltro).toMatch(/DeepFilterNet3 não é suportado/);
+  });
+
+  it('trocar o motor durante a chamada refaz o filtro e salva a preferência', async () => {
+    const { criar, criados } = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: criar, suporta: () => true });
+    getUserMedia.mockResolvedValueOnce(streamFalso()).mockResolvedValueOnce(streamFalso());
+    await voz.entrar('g', 'sala');
+
+    await voz.definirMotorRuido('deepfilter');
+
+    expect(config.get('motorRuido')).toBe('deepfilter');
+    expect(criados[0].destruir).toHaveBeenCalled();
+    expect(criar.mock.calls.at(-1)[2]).toBe('deepfilter');
+    expect(voz.local.audio).toBe(criados[1].stream);
+    expect(sala.streams.at(-1)).toBe(criados[1].stream);
+  });
+
+  it('motor desconhecido salvo nas preferências vira RNNoise', () => {
+    config.valores.motorRuido = 'krisp';
+    expect(new Voz(app()).motorRuido).toBe('rnnoise');
   });
 
   it('navegador sem AudioWorklet: usa a nativa e explica o motivo', async () => {

@@ -12,6 +12,7 @@
   "private": true,
   "dependencies": {
     "@sapphi-red/web-noise-suppressor": "^0.4.2",
+    "denoise-voice-clarity": "^0.2.2",
     "dexie": "^4.4.7",
     "fake-indexeddb": "^6.2.9",
     "peerlink": "github:kalmonv/peerlink",

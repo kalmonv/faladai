@@ -9,6 +9,9 @@ const base = process.env.BASE_PATH || '/';
 
 export default defineConfig({
   base,
+  // O denoise-voice-clarity acha o .wasm e o worklet por new URL(..., import.meta.url): se o Vite
+  // pré-empacotar o pacote no dev, esses caminhos relativos deixam de existir.
+  optimizeDeps: { exclude: ['denoise-voice-clarity'] },
   plugins: [
     vue(),
     tailwindcss(),
@@ -16,15 +19,22 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       workbox: {
-        // O RNNoise (.wasm + worklet, ~370 KB) não entra no precache: só é baixado por quem entra
-        // em voz com a supressão avançada ligada, e aí fica em cache para as próximas vezes.
+        // Os filtros de ruído não entram no precache: só são baixados por quem entra em voz com a
+        // supressão avançada ligada (e só o motor escolhido), e aí ficam em cache para as próximas vezes.
+        //   RNNoise: .wasm + worklet, ~370 KB.  DeepFilterNet3: .wasm com o modelo, ~18 MB (~10 MB gzip).
         globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
-        globIgnores: ['**/workletProcessor-*.js'],
+        globIgnores: ['**/workletProcessor-*.js', '**/voiceClarity.worklet-*.js', '**/denoise_voice_core*'],
         runtimeCaching: [
           {
             urlPattern: /\/assets\/(rnnoise.*\.wasm|workletProcessor-.*\.js)$/,
             handler: 'CacheFirst',
             options: { cacheName: 'rnnoise', expiration: { maxEntries: 10 } },
+          },
+          {
+            urlPattern: /\/assets\/(denoise_voice_core.*\.wasm|voiceClarity\.worklet-.*\.js)$/,
+            handler: 'CacheFirst',
+            // maxEntries pequeno: a cada versão nova do pacote o .wasm antigo (18 MB) sai do cache.
+            options: { cacheName: 'deepfilternet', expiration: { maxEntries: 4 } },
           },
         ],
       },

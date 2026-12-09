@@ -18,15 +18,21 @@
 // da tela) e ficam nas configurações, pela chave pública. Até 100% usa o volume do <audio>; acima disso
 // o áudio passa por um GainNode (só nesse caso, para não mexer no caminho normal do áudio).
 //
-// Supressão de ruído: com a opção "avançada" ligada, o microfone passa pelo RNNoise
-// (supressor.js) antes de ser enviado; desligada, ou se o RNNoise não puder rodar,
-// usa a supressão nativa do navegador.
+// Supressão de ruído: com a opção "avançada" ligada, o microfone passa por um filtro de IA
+// (supressor.js) antes de ser enviado: o motor escolhido (RNNoise ou DeepFilterNet3). Se o
+// DeepFilterNet não puder rodar, tenta o RNNoise; se nenhum puder, usa a supressão nativa do navegador.
 
 // O supressor (e as URLs do .wasm, que só o Vite resolve) é carregado sob demanda: assim este módulo
 // também carrega fora do navegador (o nó sempre ligado, em Node, importa o App inteiro).
 const TAXA_RNNOISE = 48000;
-const criarFiltroRnnoise = async (ctx, stream) => (await import('./supressor.js')).criarFiltroRnnoise(ctx, stream);
-const suportaRnnoise = () => typeof AudioWorkletNode !== 'undefined' && typeof WebAssembly === 'object';
+export const MOTORES_RUIDO = ['rnnoise', 'deepfilter'];
+export const NOME_MOTOR = { rnnoise: 'RNNoise', deepfilter: 'DeepFilterNet3' };
+const criarFiltroPadrao = async (ctx, stream, motor) => (await import('./supressor.js')).criarFiltro(ctx, stream, motor);
+// Igual a suportaMotor() do supressor.js (repetido aqui para não importá-lo fora do navegador).
+function suportaPadrao(motor) {
+  const base = typeof AudioWorkletNode !== 'undefined' && typeof WebAssembly === 'object';
+  return motor === 'deepfilter' ? base && typeof WebAssembly.compileStreaming === 'function' : base;
+}
 
 const TIPOS = ['audio', 'camera', 'tela'];
 const LIMIAR_FALA = 0.015; // RMS acima disso = falando (≈ -36 dB)
@@ -58,8 +64,11 @@ const ERROS_SEM_MIC = ['NotFoundError', 'NotAllowedError', 'NotReadableError', '
 const chaveDe = (peerId, tipo) => `${peerId}|${tipo}`;
 const tocar = (audio) => audio.play()?.catch?.((err) => console.warn('[voz] autoplay bloqueado', err));
 
-/** Com RNNoise, a supressão nativa fica desligada para não filtrar duas vezes. O eco continua com o navegador. */
-async function pedirMicrofone({ ruidoNativo, deviceId }) {
+/**
+ * Com filtro de IA, a supressão nativa fica desligada para não filtrar duas vezes. O eco continua com o navegador.
+ * O DeepFilterNet já tem controle de ganho próprio: com ele, o do navegador também fica desligado.
+ */
+async function pedirMicrofone({ ruidoNativo, ganhoNativo = true, deviceId }) {
   if (!navigator.mediaDevices?.getUserMedia) {
     // Contexto inseguro (http fora de localhost) ou navegador sem suporte.
     throw Object.assign(new Error('Este navegador não oferece acesso ao microfone aqui'), { name: 'SecurityError' });
@@ -67,7 +76,7 @@ async function pedirMicrofone({ ruidoNativo, deviceId }) {
   return navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
-      autoGainControl: true,
+      autoGainControl: ganhoNativo,
       noiseSuppression: ruidoNativo,
       channelCount: 1,
       sampleRate: { ideal: TAXA_RNNOISE }, // evita reamostragem (o Firefox exige a mesma taxa do contexto)
@@ -91,10 +100,10 @@ export class Voz extends EventTarget {
   /**
    * @param {object} app
    * @param {object} [o]
-   * @param {(ctx: AudioContext, stream: MediaStream) => Promise<{stream: MediaStream, destruir(): void}>} [o.criarFiltro]
-   * @param {() => boolean} [o.suporta]
+   * @param {(ctx: AudioContext, stream: MediaStream, motor: string) => Promise<{stream: MediaStream, destruir(): void}>} [o.criarFiltro]
+   * @param {(motor: string) => boolean} [o.suporta]
    */
-  constructor(app, { criarFiltro = criarFiltroRnnoise, suporta = suportaRnnoise } = {}) {
+  constructor(app, { criarFiltro = criarFiltroPadrao, suporta = suportaPadrao } = {}) {
     super();
     this.app = app;
     this.criarFiltro = criarFiltro;
@@ -104,8 +113,9 @@ export class Voz extends EventTarget {
     this.surdo = false;
     this.semMicrofone = false; // entrou só para ouvir (sem microfone, sem permissão ou microfone ocupado)
     this.motivoSemMic = null; // nome do erro (NotFoundError, NotAllowedError...)
-    this.filtroAtivo = false; // o RNNoise está de fato filtrando o microfone agora?
-    this.erroFiltro = null; // por que o RNNoise não pôde ser usado (mensagem), se ligado e falhou
+    this.filtroAtivo = false; // algum filtro de IA está de fato filtrando o microfone agora?
+    this.motorAtivo = null; // qual: 'rnnoise' | 'deepfilter' | null
+    this.erroFiltro = null; // por que o motor escolhido não pôde ser usado (mensagem), se ligado e falhou
     this.microfone = null; // { bruto: MediaStream, filtro: {stream, destruir} | null }
     this.local = { audio: null, camera: null, tela: null }; // MediaStreams enviados (audio = já filtrado)
     this.envios = new Map(); // `${peerId}|${tipo}` -> { sessao, stream }
@@ -131,6 +141,12 @@ export class Voz extends EventTarget {
 
   get supressaoAvancada() {
     return !!this.pref('supressaoAvancada');
+  }
+
+  /** Motor de supressão escolhido: 'rnnoise' (padrão) ou 'deepfilter'. */
+  get motorRuido() {
+    const m = this.pref('motorRuido');
+    return MOTORES_RUIDO.includes(m) ? m : 'rnnoise';
   }
 
   get camera() {
@@ -254,30 +270,50 @@ export class Voz extends EventTarget {
   // ---------- microfone e supressão de ruído ----------
 
   /**
-   * Pede o microfone e, se a supressão avançada estiver ligada, passa-o pelo RNNoise.
-   * Se o RNNoise falhar, volta para a supressão nativa sem interromper nada.
-   * Define this.microfone e this.local.audio (o stream que será enviado).
+   * Pede o microfone e, se a supressão avançada estiver ligada, passa-o pelo motor escolhido.
+   * Se o DeepFilterNet falhar, tenta o RNNoise; se nada funcionar, volta para a supressão nativa
+   * sem interromper nada. Define this.microfone e this.local.audio (o stream que será enviado).
    */
   async prepararMicrofone() {
-    const querFiltro = this.supressaoAvancada && this.suporta();
-    const bruto = await pedirMicrofone({ ruidoNativo: !querFiltro, deviceId: this.pref('microfoneId') });
+    const escolhido = this.motorRuido;
+    // Ordem de tentativa: o escolhido e, se não for ele, o RNNoise (mais leve e mais compatível).
+    const tentar = this.supressaoAvancada ? [...new Set([escolhido, 'rnnoise'])] : [];
+    const motores = tentar.filter((m) => this.suporta(m));
+    const bruto = await pedirMicrofone({
+      ruidoNativo: !motores.length,
+      ganhoNativo: motores[0] !== 'deepfilter',
+      deviceId: this.pref('microfoneId'),
+    });
     let filtro = null;
+    let motorAtivo = null;
     this.erroFiltro = null;
-    if (querFiltro) {
-      try {
-        filtro = await this.criarFiltro(this.ctx, bruto);
-      } catch (err) {
-        console.warn('[voz] RNNoise indisponível; usando a supressão nativa', err);
-        this.erroFiltro = err.message;
-        // Pedimos o microfone sem a supressão nativa: liga de volta.
-        for (const t of bruto.getAudioTracks()) t.applyConstraints?.({ noiseSuppression: true }).catch(() => {});
-      }
-    } else if (this.supressaoAvancada) {
+    if (this.supressaoAvancada && !motores.length) {
       this.erroFiltro = 'Este navegador não suporta AudioWorklet/WebAssembly';
+    } else if (this.supressaoAvancada && !motores.includes(escolhido)) {
+      this.erroFiltro = `${NOME_MOTOR[escolhido]} não é suportado neste navegador`;
+    }
+    for (const motor of motores) {
+      try {
+        filtro = await this.criarFiltro(this.ctx, bruto, motor);
+        motorAtivo = motor;
+        break;
+      } catch (err) {
+        console.warn(`[voz] ${NOME_MOTOR[motor]} indisponível`, err);
+        this.erroFiltro ??= err.message;
+      }
+    }
+    // O microfone foi pedido sem a supressão (e talvez sem o ganho) do navegador para um filtro que
+    // não está rodando: liga de volta o que faltar.
+    const precisaRuido = motores.length && !filtro;
+    const precisaGanho = motores[0] === 'deepfilter' && motorAtivo !== 'deepfilter';
+    if (precisaRuido || precisaGanho) {
+      const restricoes = { echoCancellation: true, noiseSuppression: !filtro, autoGainControl: motorAtivo !== 'deepfilter' };
+      for (const t of bruto.getAudioTracks()) t.applyConstraints?.(restricoes).catch(() => {});
     }
     this.liberarMicrofone();
     this.microfone = { bruto, filtro };
     this.filtroAtivo = !!filtro;
+    this.motorAtivo = motorAtivo;
     this.local.audio = filtro ? filtro.stream : bruto;
     // O indicador de fala mede o áudio já filtrado: ruído de fundo não acende o anel verde.
     this.medir('eu', this.local.audio);
@@ -290,6 +326,7 @@ export class Voz extends EventTarget {
     this.microfone = null;
     this.local.audio = null;
     this.filtroAtivo = false;
+    this.motorAtivo = null;
     this.medidores.delete('eu');
   }
 
@@ -297,9 +334,14 @@ export class Voz extends EventTarget {
     return this.definirSupressao(!this.supressaoAvancada);
   }
 
-  /** Liga/desliga a supressão avançada (RNNoise). Na chamada, troca o microfone na hora. */
+  /** Liga/desliga a supressão avançada (filtro de IA). Na chamada, troca o microfone na hora. */
   definirSupressao(ligada) {
     return this.mudarPrefMicrofone({ supressaoAvancada: !!ligada });
+  }
+
+  /** Escolhe o motor da supressão avançada ('rnnoise' | 'deepfilter'). Na chamada, troca na hora. */
+  definirMotorRuido(motor) {
+    return this.mudarPrefMicrofone({ motorRuido: MOTORES_RUIDO.includes(motor) ? motor : 'rnnoise' });
   }
 
   /** Escolhe o microfone (deviceId; null = padrão). Na chamada, troca na hora. */

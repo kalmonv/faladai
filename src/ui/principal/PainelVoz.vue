@@ -3,6 +3,7 @@
 import { usarApp, doApp } from '../contexto.js';
 import { explicarErroMic } from '../util.js';
 import { nomeTecla } from '../teclasVoz.js';
+import { NOME_MOTOR } from '../../app/voz.js';
 
 const { app } = usarApp();
 
@@ -11,6 +12,9 @@ const v = doApp(() => {
   const g = app.grupo(voz.atual?.grupo);
   // Ligada mas sem conseguir filtrar (navegador sem suporte, falha ao carregar...): avisa e usa a nativa.
   const falhou = voz.supressaoAvancada && !voz.filtroAtivo && !!voz.microfone;
+  // O motor escolhido falhou, mas outro (RNNoise) assumiu.
+  const trocou = voz.filtroAtivo && voz.motorAtivo !== voz.motorRuido;
+  const motor = NOME_MOTOR[voz.motorAtivo ?? voz.motorRuido];
   return {
     local: `${g?.estado.canais.get(voz.atual?.canal)?.nome ?? '?'} / ${g?.estado.nome ?? '?'}`,
     semMic: voz.semMicrofone,
@@ -24,10 +28,10 @@ const v = doApp(() => {
     supressao: voz.supressaoAvancada,
     falhou,
     tituloSupressao: !voz.supressaoAvancada
-      ? 'Supressão de ruído avançada (IA/RNNoise): desligada — usando a do navegador. Clique para ligar.'
+      ? `Supressão de ruído avançada (IA/${NOME_MOTOR[voz.motorRuido]}): desligada — usando a do navegador. Clique para ligar.`
       : falhou
         ? `Supressão avançada indisponível (${voz.erroFiltro ?? 'erro'}) — usando a do navegador.`
-        : 'Supressão de ruído avançada (IA/RNNoise): ligada. Remove teclado, ventilador e barulho de fundo. Clique para desligar.',
+        : `Supressão de ruído avançada (IA/${motor}): ligada${trocou ? ` (${NOME_MOTOR[voz.motorRuido]} indisponível: ${voz.erroFiltro ?? 'erro'})` : ''}. Remove teclado, ventilador e barulho de fundo. Troque o motor nas configurações de voz. Clique para desligar.`,
   };
 });
 

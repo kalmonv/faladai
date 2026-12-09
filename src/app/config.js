@@ -11,7 +11,8 @@ function ehCelular() {
 export function padroes() {
   return {
     // Voz e vídeo
-    supressaoAvancada: !ehCelular(), // RNNoise: ligado no desktop, desligado no celular (bateria/CPU)
+    supressaoAvancada: !ehCelular(), // supressão por IA: ligada no desktop, desligada no celular (bateria/CPU)
+    motorRuido: 'rnnoise', // 'rnnoise' (leve) | 'deepfilter' (DeepFilterNet3: melhor, ~10 MB e mais CPU)
     microfoneId: null, // deviceId (null = padrão do sistema)
     altoFalanteId: null,
     cameraId: null,

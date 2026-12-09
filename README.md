@@ -83,10 +83,15 @@ Cada `?perfil=` tem identidade e banco próprios:
   o navegador permite) viram sessões `sendMedia` separadas, com `meta.tipo` = `camera` | `tela`. A presença anuncia
   o que cada um tem ligado. Em malha, cada vídeo é enviado uma vez por participante: pense em ~4 pessoas com câmera.
 
-- **Supressão de ruído**: botão **✨ Ruído** no painel de voz. Ligado (padrão no desktop), o microfone passa pelo
-  RNNoise (IA, WebAssembly num AudioWorklet, via `@sapphi-red/web-noise-suppressor`) e a supressão nativa é desligada;
-  desligado, ou se o RNNoise não puder rodar, usa a do navegador. O `.wasm` (~115 KB gzip) só é baixado na primeira
-  vez que é usado — `src/app/supressor.js`.
+- **Supressão de ruído**: botão **✨ Ruído** no painel de voz. Ligado (padrão no desktop), o microfone passa por um
+  filtro de IA (WebAssembly num AudioWorklet) e a supressão nativa é desligada. Dois motores, escolhidos nas
+  configurações de voz:
+  - **RNNoise** (padrão, via `@sapphi-red/web-noise-suppressor`): leve, `.wasm` de ~115 KB gzip;
+  - **DeepFilterNet3** (via `denoise-voice-clarity`): remove melhor ruídos variáveis, mas o `.wasm` (com o modelo)
+    tem ~18 MB (~10 MB gzip) e usa bem mais CPU. Também aplica EQ e controle de ganho, então o do navegador é desligado.
+
+  Se o DeepFilterNet não puder rodar, cai para o RNNoise; se nenhum puder, usa a supressão do navegador. Cada `.wasm`
+  só é baixado na primeira vez que o motor é usado e fica no cache do PWA — `src/app/supressor.js`.
 
 - **Conversa**:
   - *Não lidas*: guardadas só no aparelho (`lidas` na config: o hlc da última mensagem lida por canal).
