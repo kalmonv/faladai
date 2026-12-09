@@ -1,11 +1,53 @@
 <script setup>
-// Painel da voz conectada: canal, sair, aviso de "só ouvindo" e botões de câmera, tela e supressão de ruído.
+// Painel da voz conectada: canal, sair, aviso de "só ouvindo" e botões de câmera, tela, supressão de ruído
+// e efeito de voz (menu com os efeitos; a escolha fica salva entre chamadas).
+import { onBeforeUnmount, ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { explicarErroMic } from '../util.js';
 import { nomeTecla } from '../teclasVoz.js';
 import { NOME_MOTOR } from '../../app/voz.js';
+import { EFEITOS, NOME_EFEITO } from '../../app/efeitos.js';
 
 const { app } = usarApp();
+
+const menuEfeito = ref(false);
+const raizEfeito = ref(null);
+const fora = (ev) => menuEfeito.value && !raizEfeito.value?.contains(ev.target) && (menuEfeito.value = false);
+const esc = (ev) => ev.key === 'Escape' && menuEfeito.value && (ev.stopPropagation(), (menuEfeito.value = false));
+document.addEventListener('pointerdown', fora, true);
+document.addEventListener('keydown', esc, true);
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', fora, true);
+  document.removeEventListener('keydown', esc, true);
+});
+
+const efeito = doApp(() => {
+  const voz = app.voz;
+  const escolhido = voz.efeitoVoz;
+  // Escolhido mas não aplicado (falhou ao entrar na chamada): avisa.
+  const falhou = escolhido !== 'nenhum' && !!voz.microfone && voz.efeitoAtivo !== escolhido;
+  return {
+    escolhido,
+    ligado: escolhido !== 'nenhum',
+    falhou,
+    icone: falhou ? 'icon-[lucide--triangle-alert]' : EFEITOS.find((e) => e.id === escolhido)?.icone,
+    titulo: falhou
+      ? `Efeito ${NOME_EFEITO[escolhido]} indisponível (${voz.erroEfeito ?? 'erro'}) — sua voz está saindo normal.`
+      : escolhido === 'nenhum'
+        ? 'Efeito de voz: nenhum. Clique para escolher.'
+        : `Efeito de voz: ${NOME_EFEITO[escolhido]}. Clique para trocar.`,
+    opcoes: EFEITOS.map((e) => ({ ...e, suportado: voz.suportaEfeito(e.id) })),
+  };
+});
+
+async function escolherEfeito(id) {
+  menuEfeito.value = false;
+  try {
+    await app.voz.definirEfeito(id);
+  } catch (err) {
+    alert(`Não foi possível usar o efeito ${NOME_EFEITO[id]}: ${err.message}`);
+  }
+}
 
 const v = doApp(() => {
   const voz = app.voz;
@@ -67,8 +109,9 @@ function segurar(ev, sim) {
   app.voz.apertarPtt(sim);
 }
 
+// Ícone em cima e rótulo embaixo: quatro botões cabem na coluna de canais.
 const botao = (ligado, alerta = false) => [
-  'flex-1 rounded px-1 py-1.5 text-[13px]',
+  'flex flex-1 flex-col items-center gap-0.5 rounded px-1 py-1.5 text-[11px] leading-none [&>span:first-child]:text-base',
   alerta ? 'bg-alerta/20 text-alerta' : ligado ? 'bg-sucesso text-white' : 'bg-fundo-3 hover:bg-fundo-4',
 ];
 </script>
@@ -121,6 +164,41 @@ const botao = (ligado, alerta = false) => [
       <button type="button" :class="botao(v.supressao, v.falhou)" :title="v.tituloSupressao" @click="alternarSupressao">
         <span :class="v.falhou ? 'icon-[lucide--triangle-alert]' : 'icon-[lucide--audio-lines]'"></span> Ruído
       </button>
+      <div ref="raizEfeito" class="relative flex flex-1">
+        <button
+          type="button"
+          :class="botao(efeito.ligado, efeito.falhou)"
+          :title="efeito.titulo"
+          aria-haspopup="menu"
+          :aria-expanded="menuEfeito"
+          @click="menuEfeito = !menuEfeito"
+        >
+          <span :class="efeito.icone"></span> Voz
+        </button>
+        <div
+          v-if="menuEfeito"
+          class="absolute right-0 bottom-full z-20 mb-1 w-56 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-0 py-1 shadow-xl"
+          role="menu"
+          aria-label="Efeito de voz"
+        >
+          <div class="px-3 pt-1 pb-1.5 text-[11px] font-bold text-texto-fraco">EFEITO DE VOZ</div>
+          <button
+            v-for="e in efeito.opcoes"
+            :key="e.id"
+            type="button"
+            role="menuitemradio"
+            :aria-checked="e.id === efeito.escolhido"
+            :disabled="!e.suportado"
+            :title="e.suportado ? e.descricao : 'Este navegador não suporta este efeito'"
+            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-fundo-3 disabled:opacity-40 toque:py-2.5"
+            @click="escolherEfeito(e.id)"
+          >
+            <span :class="e.icone" class="flex-none"></span>
+            <span class="flex-1">{{ e.nome }}</span>
+            <span v-if="e.id === efeito.escolhido" class="icon-[lucide--check] text-xs"></span>
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </template>

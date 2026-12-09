@@ -152,6 +152,7 @@ describe('interface (fumaça)', () => {
       ['notificacoes', 'Quando avisar'],
       ['backup', 'Backup completo (arquivo)'],
       ['voz', 'Supressão de ruído'],
+      ['voz', 'Ouvir minha voz'],
       ['conexao', 'Trackers'],
       ['armazenamento', 'Download automático'],
     ]) {

@@ -25,6 +25,7 @@
 // Áudio chega pelo evento 'media' e é repassado como evento 'midia' desta sala.
 
 import Peerlink from 'peerlink';
+import { instalarOpus, ajustarEnvioAudio } from './opus.js';
 import { faltantes, resumo, emLotes } from '../core/sync.js';
 import { aleatorio, utf8 } from '../core/bytes.js';
 import { verificar } from '../core/identidade.js';
@@ -157,6 +158,7 @@ export class Sala extends EventTarget {
   // ---------- identidade ----------
 
   aoConectar(peer) {
+    instalarOpus(peer); // antes de qualquer mídia: o áudio só é negociado depois da prova de identidade
     const nonce = aleatorio(16);
     this.auth.set(peer.id, { nonce, autor: null, completo: false });
     this.enviar(peer, { t: 'desafio', n: nonce });
@@ -490,7 +492,10 @@ export class Sala extends EventTarget {
 
   enviarMidia(peerId, stream, meta) {
     const peer = this.pl?.peers.get(peerId);
-    return peer ? this.pl.sendMedia(peer, stream, meta) : null;
+    if (!peer) return null;
+    const sessao = this.pl.sendMedia(peer, stream, meta);
+    ajustarEnvioAudio(peer.peer?._pc, stream, meta?.tipo);
+    return sessao;
   }
 
   /** Diz a um peer quais mídias sob demanda quero dele neste canal (o estado inteiro: [] = nenhuma). */

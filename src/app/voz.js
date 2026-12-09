@@ -23,13 +23,23 @@
 // Supressão de ruído: com a opção "avançada" ligada, o microfone passa por um filtro de IA
 // (supressor.js) antes de ser enviado: o motor escolhido (RNNoise ou DeepFilterNet3). Se o
 // DeepFilterNet não puder rodar, tenta o RNNoise; se nenhum puder, usa a supressão nativa do navegador.
+//
+// Efeito de voz (efeitos.js): depois da supressão, o microfone pode passar por um efeito (robô, eco...).
+// O medidor de volume (indicador de fala e sensibilidade) mede o áudio antes do efeito, para eco e
+// reverberação não manterem a detecção de voz aberta. Sem efeito, a cadeia nem é montada; depois de
+// montada, trocar de efeito não muda o stream enviado. "Ouvir minha voz" toca o resultado nos alto-falantes.
 
 // O supressor (e as URLs do .wasm, que só o Vite resolve) é carregado sob demanda: assim este módulo
 // também carrega fora do navegador (o nó sempre ligado, em Node, importa o App inteiro).
+import { criarCadeiaEfeito, efeitoValido, suportaEfeito } from './efeitos.js';
+
 const TAXA_RNNOISE = 48000;
 export const MOTORES_RUIDO = ['rnnoise', 'deepfilter'];
 export const NOME_MOTOR = { rnnoise: 'RNNoise', deepfilter: 'DeepFilterNet3' };
 const criarFiltroPadrao = async (ctx, stream, motor) => (await import('./supressor.js')).criarFiltro(ctx, stream, motor);
+// A URL do worklet de tom (?url, só o Vite resolve) também é carregada sob demanda.
+const criarEfeitoPadrao = async (ctx, stream, efeito) =>
+  criarCadeiaEfeito(ctx, stream, efeito, { urlTom: (await import('./tom.worklet.js?url')).default });
 // Igual a suportaMotor() do supressor.js (repetido aqui para não importá-lo fora do navegador).
 function suportaPadrao(motor) {
   const base = typeof AudioWorkletNode !== 'undefined' && typeof WebAssembly === 'object';
@@ -105,12 +115,18 @@ export class Voz extends EventTarget {
    * @param {object} [o]
    * @param {(ctx: AudioContext, stream: MediaStream, motor: string) => Promise<{stream: MediaStream, destruir(): void}>} [o.criarFiltro]
    * @param {(motor: string) => boolean} [o.suporta]
+   * @param {(ctx: AudioContext, stream: MediaStream, efeito: string) => Promise<{stream: MediaStream, efeito: string, trocar(id: string): Promise<void>, destruir(): void}>} [o.criarEfeito]
+   * @param {(efeito: string) => boolean} [o.suportaEfeito]
    */
-  constructor(app, { criarFiltro = criarFiltroPadrao, suporta = suportaPadrao } = {}) {
+  constructor(app, { criarFiltro = criarFiltroPadrao, suporta = suportaPadrao, criarEfeito = criarEfeitoPadrao, suportaEfeito: suportaEf = suportaEfeito } = {}) {
     super();
     this.app = app;
     this.criarFiltro = criarFiltro;
     this.suporta = suporta;
+    this.criarEfeito = criarEfeito;
+    this.suportaEfeito = suportaEf;
+    this.erroEfeito = null; // por que o efeito escolhido não pôde ser aplicado (mensagem)
+    this.escuta = null; // "ouvir minha voz": { fonte, proprio: { ctx, bruto, cadeia } | null }
     this.atual = null; // { grupo, canal }
     this.mudo = false;
     this.surdo = false;
@@ -119,7 +135,7 @@ export class Voz extends EventTarget {
     this.filtroAtivo = false; // algum filtro de IA está de fato filtrando o microfone agora?
     this.motorAtivo = null; // qual: 'rnnoise' | 'deepfilter' | null
     this.erroFiltro = null; // por que o motor escolhido não pôde ser usado (mensagem), se ligado e falhou
-    this.microfone = null; // { bruto: MediaStream, filtro: {stream, destruir} | null }
+    this.microfone = null; // { bruto, filtro: {stream, destruir} | null, medido: MediaStream, efeito: cadeia | null }
     this.local = { audio: null, camera: null, tela: null }; // MediaStreams enviados (audio = já filtrado)
     this.envios = new Map(); // `${peerId}|${tipo}` -> { sessao, stream }
     this.recebidos = new Map(); // `${peerId}|${tipo}` -> { peerId, tipo, stream, audio }
@@ -151,6 +167,21 @@ export class Voz extends EventTarget {
   get motorRuido() {
     const m = this.pref('motorRuido');
     return MOTORES_RUIDO.includes(m) ? m : 'rnnoise';
+  }
+
+  /** Efeito de voz escolhido ('nenhum', 'robo', ...). */
+  get efeitoVoz() {
+    return efeitoValido(this.pref('efeitoVoz'));
+  }
+
+  /** O efeito que está de fato saindo agora (null fora de chamada ou sem microfone). */
+  get efeitoAtivo() {
+    if (!this.microfone) return null;
+    return this.microfone.efeito?.efeito ?? 'nenhum';
+  }
+
+  get ouvindoMinhaVoz() {
+    return !!this.escuta;
   }
 
   get camera() {
@@ -193,6 +224,7 @@ export class Voz extends EventTarget {
     await this.sair();
     const sala = this.app.salaDe(grupo);
     if (!sala) throw new Error('Grupo não encontrado');
+    this.pararDeOuvir(); // a prévia fora da chamada usa outro microfone
 
     // Criado antes do microfone (ainda dentro do clique do usuário) e a 48 kHz, a taxa do RNNoise.
     this.ctx = criarContexto();
@@ -230,6 +262,7 @@ export class Voz extends EventTarget {
     sala.removeEventListener('midia', this.aoReceberMidia);
     for (const chave of [...this.envios.keys()]) this.pararEnvio(chave);
     for (const chave of [...this.recebidos.keys()]) this.pararRecebido(chave);
+    this.pararDeOuvir();
     this.liberarMicrofone();
     for (const tipo of TIPOS) this.desligarLocal(tipo);
     for (const tipo of SOB_DEMANDA) sala.esquecerPedidos?.(tipo);
@@ -316,17 +349,31 @@ export class Voz extends EventTarget {
       const restricoes = { echoCancellation: true, noiseSuppression: !filtro, autoGainControl: motorAtivo !== 'deepfilter' };
       for (const t of bruto.getAudioTracks()) t.applyConstraints?.(restricoes).catch(() => {});
     }
+    const medido = filtro ? filtro.stream : bruto;
+    let efeito = null;
+    this.erroEfeito = null;
+    if (this.efeitoVoz !== 'nenhum') {
+      try {
+        efeito = await this.criarEfeito(this.ctx, medido, this.efeitoVoz);
+      } catch (err) {
+        // Sem o efeito, a chamada segue com a voz normal.
+        console.warn('[voz] efeito indisponível', err);
+        this.erroEfeito = err.message;
+      }
+    }
     this.liberarMicrofone();
-    this.microfone = { bruto, filtro };
+    this.microfone = { bruto, filtro, medido, efeito };
     this.filtroAtivo = !!filtro;
     this.motorAtivo = motorAtivo;
-    this.local.audio = filtro ? filtro.stream : bruto;
-    // O indicador de fala mede o áudio já filtrado: ruído de fundo não acende o anel verde.
-    this.medir('eu', this.local.audio);
+    this.local.audio = efeito ? efeito.stream : medido;
+    // O indicador de fala mede o áudio já filtrado (ruído de fundo não acende o anel verde) e antes do efeito.
+    this.medir('eu', medido);
+    this.religarEscuta();
   }
 
   liberarMicrofone() {
     if (!this.microfone) return;
+    this.microfone.efeito?.destruir();
     this.microfone.filtro?.destruir();
     for (const t of this.microfone.bruto.getTracks()) t.stop();
     this.microfone = null;
@@ -348,6 +395,115 @@ export class Voz extends EventTarget {
   /** Escolhe o motor da supressão avançada ('rnnoise' | 'deepfilter'). Na chamada, troca na hora. */
   definirMotorRuido(motor) {
     return this.mudarPrefMicrofone({ motorRuido: MOTORES_RUIDO.includes(motor) ? motor : 'rnnoise' });
+  }
+
+  // ---------- efeito de voz ----------
+
+  /**
+   * Escolhe o efeito de voz (fica salvo entre chamadas). Na chamada, aplica na hora.
+   * Se o efeito não puder rodar, volta ao anterior e lança o erro.
+   */
+  async definirEfeito(id) {
+    const efeito = efeitoValido(id);
+    const antes = this.efeitoVoz;
+    const mudaram = await this.app.config.definir({ efeitoVoz: efeito });
+    if (!mudaram.length) return this.mudou();
+    try {
+      await this.aplicarEfeito();
+    } catch (err) {
+      await this.app.config.definir({ efeitoVoz: antes });
+      this.mudou();
+      throw err;
+    }
+    this.mudou();
+  }
+
+  /** Leva o efeito escolhido ao microfone da chamada e à prévia, sem pedir o microfone de novo. */
+  async aplicarEfeito() {
+    const efeito = this.efeitoVoz;
+    if (this.escuta?.proprio) await this.escuta.proprio.cadeia.trocar(efeito);
+    const mic = this.microfone;
+    if (!this.atual || !mic) return;
+    if (mic.efeito) {
+      await mic.efeito.trocar(efeito);
+      this.erroEfeito = null;
+      return;
+    }
+    if (efeito === 'nenhum') {
+      this.erroEfeito = null;
+      return;
+    }
+    const cadeia = await this.criarEfeito(this.ctx, mic.medido, efeito);
+    if (this.microfone !== mic) {
+      // O microfone foi refeito enquanto a cadeia era montada (e já pegou o efeito novo).
+      cadeia.destruir();
+      return;
+    }
+    this.erroEfeito = null;
+    mic.efeito = cadeia;
+    this.local.audio = cadeia.stream;
+    // O stream enviado mudou: refaz os envios de áudio (as próximas trocas não precisam disso).
+    for (const [chave, e] of [...this.envios]) if (e.tipo === 'audio') this.pararEnvio(chave);
+    this.reconciliar();
+    this.religarEscuta();
+  }
+
+  /**
+   * Liga/desliga "ouvir minha voz": toca nos alto-falantes o que os outros ouvem (com o efeito).
+   * Na chamada, usa o microfone dela; fora, abre o microfone só para a prévia (sem a supressão por IA).
+   */
+  async alternarOuvirMinhaVoz() {
+    if (this.escuta) {
+      this.pararDeOuvir();
+      return this.mudou();
+    }
+    if (this.atual) {
+      if (!this.local.audio) throw new Error('Você está sem microfone nesta chamada');
+      this.escuta = { fonte: null, proprio: null };
+    } else {
+      const ctx = criarContexto();
+      let bruto = null;
+      try {
+        bruto = await pedirMicrofone({ ruidoNativo: true, deviceId: this.pref('microfoneId') });
+        const cadeia = await this.criarEfeito(ctx, bruto, this.efeitoVoz);
+        if (this.atual || this.escuta) throw Object.assign(new Error('cancelada'), { name: 'AbortError' });
+        this.escuta = { fonte: null, proprio: { ctx, bruto, cadeia } };
+        const saida = this.pref('altoFalanteId');
+        if (saida && typeof ctx.setSinkId === 'function') ctx.setSinkId(saida).catch(() => {});
+      } catch (err) {
+        for (const t of bruto?.getTracks() ?? []) t.stop();
+        ctx.close().catch(() => {});
+        if (err.name === 'AbortError') return this.mudou(); // entrou numa chamada enquanto o microfone abria
+        throw err;
+      }
+    }
+    this.religarEscuta();
+    this.mudou();
+  }
+
+  /** Liga a escuta ao stream atual (o microfone da chamada pode ter sido refeito). */
+  religarEscuta() {
+    const e = this.escuta;
+    if (!e) return;
+    e.fonte?.disconnect();
+    e.fonte = null;
+    const ctx = e.proprio?.ctx ?? this.ctx;
+    const stream = e.proprio?.cadeia.stream ?? this.local.audio;
+    if (!ctx || !stream) return;
+    e.fonte = ctx.createMediaStreamSource(stream);
+    e.fonte.connect(ctx.destination);
+  }
+
+  pararDeOuvir() {
+    const e = this.escuta;
+    if (!e) return;
+    this.escuta = null;
+    e.fonte?.disconnect();
+    if (e.proprio) {
+      e.proprio.cadeia.destruir();
+      for (const t of e.proprio.bruto.getTracks()) t.stop();
+      e.proprio.ctx.close().catch(() => {});
+    }
   }
 
   /** Escolhe o microfone (deviceId; null = padrão). Na chamada, troca na hora. */
@@ -627,6 +783,9 @@ export class Voz extends EventTarget {
   aplicarMudo() {
     const ligado = !(this.mudo || this.surdo || this.silenciado);
     for (const t of this.local.audio?.getAudioTracks() ?? []) t.enabled = ligado;
+    // Com efeito, o medidor lê o áudio de antes dele: muta esse também.
+    const medido = this.microfone?.medido;
+    if (medido && medido !== this.local.audio) for (const t of medido.getAudioTracks()) t.enabled = ligado;
     const envia = this.transmitindo;
     for (const e of this.envios.values()) {
       if (e.tipo === 'audio') for (const t of e.stream.getAudioTracks()) t.enabled = envia;

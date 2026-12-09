@@ -3,6 +3,9 @@
 Chat no estilo Discord, 100% P2P (WebRTC via [peerlink](https://github.com/kalmonv/peerlink)), sem servidor e sem conta.
 Interface em Vue 3 + Tailwind CSS v4.
 
+Documentação por tema em [`docs/`](docs/): [áudio](docs/audio.md), [vídeo](docs/video.md),
+[banco de dados](docs/banco_dados.md), [segurança](docs/segurança.md) e [WebRTC](docs/webrtc.md).
+
 ## Rodar
 
 ```bash
@@ -70,6 +73,10 @@ Cada `?perfil=` tem identidade e banco próprios:
   imagens/áudio/vídeo até 25 MB baixam sozinhos.
 - **Voz**: canais `tipo: 'voz'`. Quem está em cada canal é presença efêmera da sala (fora do log); cada participante
   envia o microfone para os demais (`sendMedia`) — `src/app/voz.js`.
+  - *Opus* (`src/net/opus.js`): cada lado ajusta o próprio SDP para receber com DTX (silêncio quase não gasta
+    banda), FEC, mono e até 32 kbps; o microfone sai com prioridade alta (`setParameters`), então quando falta
+    banda o vídeo cai antes da voz. Usa campos internos do peerlink (`peer.peer.sdpTransform`, `._pc`): se
+    mudarem, a chamada segue com o padrão do navegador.
   - *Volume por pessoa* (0–200%) e *silenciar para mim*: clique no nome da pessoa no canal de voz (ou botão
     direito no quadro dela no palco). Fica só no aparelho, pela chave pública. Até 100% usa o volume do `<audio>`;
     acima disso o áudio passa por um `GainNode`.
@@ -92,6 +99,10 @@ Cada `?perfil=` tem identidade e banco próprios:
 
   Se o DeepFilterNet não puder rodar, cai para o RNNoise; se nenhum puder, usa a supressão do navegador. Cada `.wasm`
   só é baixado na primeira vez que o motor é usado e fica no cache do PWA — `src/app/supressor.js`.
+
+- **Efeitos de voz**: botão **Voz** no painel de voz — Robô, Grave, Esquilo, Rádio, Eco, Caverna e Demônio,
+  aplicados depois da supressão de ruído e salvos entre chamadas; "Ouvir minha voz" nas configurações para testar
+  (`src/app/efeitos.js`, tom em `src/app/tom.worklet.js`; detalhes em [docs/audio.md](docs/audio.md)).
 
 - **Conversa**:
   - *Não lidas*: guardadas só no aparelho (`lidas` na config: o hlc da última mensagem lida por canal).

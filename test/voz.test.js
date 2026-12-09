@@ -752,3 +752,157 @@ describe('Voz: tela sob demanda', () => {
     expect(voz.assistindo.size).toBe(0);
   });
 });
+
+/** Cadeia de efeito falsa: registra o efeito, as trocas e se foi destruída. */
+function efeitoFalso({ falhar } = {}) {
+  const criadas = [];
+  const criar = vi.fn(async (ctx, entrada, efeito) => {
+    if (falhar) throw new Error(falhar);
+    const c = { entrada, efeito, stream: streamFalso(), destruir: vi.fn() };
+    c.trocar = vi.fn(async (id) => {
+      c.efeito = id;
+    });
+    criadas.push(c);
+    return c;
+  });
+  return { criar, criadas };
+}
+
+describe('Voz: efeito de voz', () => {
+  it('sem efeito (padrão): a cadeia nem é montada', async () => {
+    const { criar } = efeitoFalso();
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+
+    expect(voz.efeitoVoz).toBe('nenhum');
+    expect(criar).not.toHaveBeenCalled();
+    expect(voz.efeitoAtivo).toBe('nenhum');
+  });
+
+  it('efeito salvo: aplicado depois da supressão, e o medidor lê o áudio antes do efeito', async () => {
+    config.valores.efeitoVoz = 'robo';
+    const filtro = filtroFalso();
+    const { criar, criadas } = efeitoFalso();
+    voz = new Voz(app(), { criarFiltro: filtro.criar, suporta: () => true, criarEfeito: criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+
+    expect(criar).toHaveBeenCalledWith(voz.ctx, filtro.criados[0].stream, 'robo');
+    expect(voz.local.audio).toBe(criadas[0].stream); // enviado: com efeito
+    expect(sala.streams).toEqual([criadas[0].stream]);
+    expect(voz.microfone.medido).toBe(filtro.criados[0].stream); // medido: só filtrado
+    expect(voz.efeitoAtivo).toBe('robo');
+
+    await voz.sair();
+    expect(criadas[0].destruir).toHaveBeenCalled();
+  });
+
+  it('se o efeito falhar ao entrar, a chamada segue com a voz normal', async () => {
+    config.valores.efeitoVoz = 'esquilo';
+    const { criar } = efeitoFalso({ falhar: 'sem AudioWorklet' });
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: criar });
+    const bruto = streamFalso();
+    getUserMedia.mockResolvedValue(bruto);
+    config.valores.supressaoAvancada = false;
+    await voz.entrar('g', 'sala');
+
+    expect(voz.atual).not.toBeNull();
+    expect(voz.erroEfeito).toBe('sem AudioWorklet');
+    expect(voz.efeitoAtivo).toBe('nenhum');
+    expect(voz.local.audio).toBe(bruto);
+    expect(sala.enviados).toEqual([{ peerId: 'p1', tipo: 'audio' }]);
+  });
+
+  it('ligar na chamada monta a cadeia e reenvia o áudio; as trocas seguintes não reenviam', async () => {
+    const { criar, criadas } = efeitoFalso();
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(sala.enviados).toHaveLength(1);
+
+    await voz.definirEfeito('eco');
+    expect(config.get('efeitoVoz')).toBe('eco');
+    expect(sala.sessoes[0].stop).toHaveBeenCalled();
+    expect(sala.enviados).toHaveLength(2);
+    expect(sala.streams.at(-1)).toBe(criadas[0].stream);
+    expect(getUserMedia).toHaveBeenCalledTimes(1); // não pede o microfone de novo
+
+    await voz.definirEfeito('caverna');
+    await voz.definirEfeito('nenhum');
+    expect(criadas[0].trocar.mock.calls.map((c) => c[0])).toEqual(['caverna', 'nenhum']);
+    expect(criar).toHaveBeenCalledTimes(1);
+    expect(sala.enviados).toHaveLength(2);
+    expect(voz.efeitoAtivo).toBe('nenhum');
+  });
+
+  it('fora da chamada só salva a escolha (fica para as próximas chamadas)', async () => {
+    const { criar } = efeitoFalso();
+    voz = new Voz(app(), { criarEfeito: criar });
+    await voz.definirEfeito('radio');
+    expect(config.get('efeitoVoz')).toBe('radio');
+    expect(criar).not.toHaveBeenCalled();
+  });
+
+  it('se o efeito não puder rodar, volta ao anterior e avisa', async () => {
+    const { criar } = efeitoFalso({ falhar: 'sem AudioWorklet' });
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+
+    await expect(voz.definirEfeito('grave')).rejects.toThrow('sem AudioWorklet');
+    expect(config.get('efeitoVoz')).toBe('nenhum');
+    expect(sala.enviados).toHaveLength(1); // o envio antigo continua
+  });
+
+  it('efeito desconhecido vale como nenhum', () => {
+    config.valores.efeitoVoz = 'autotune';
+    expect(new Voz(app()).efeitoVoz).toBe('nenhum');
+  });
+
+  it('mudo também cala o áudio de antes do efeito (o medidor)', async () => {
+    config.valores.efeitoVoz = 'robo';
+    const filtro = filtroFalso();
+    voz = new Voz(app(), { criarFiltro: filtro.criar, suporta: () => true, criarEfeito: efeitoFalso().criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+
+    voz.alternarMudo();
+    expect(voz.local.audio.track.enabled).toBe(false);
+    expect(filtro.criados[0].stream.track.enabled).toBe(false);
+    voz.alternarMudo();
+    expect(filtro.criados[0].stream.track.enabled).toBe(true);
+  });
+
+  it('"ouvir minha voz" fora da chamada abre um microfone só para a prévia, e entrar na chamada a encerra', async () => {
+    config.valores.efeitoVoz = 'robo';
+    const { criar, criadas } = efeitoFalso();
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: criar });
+    const previa = streamFalso();
+    getUserMedia.mockResolvedValueOnce(previa).mockResolvedValue(streamFalso());
+
+    await voz.alternarOuvirMinhaVoz();
+    expect(voz.ouvindoMinhaVoz).toBe(true);
+    expect(criar).toHaveBeenLastCalledWith(expect.anything(), previa, 'robo');
+
+    await voz.definirEfeito('eco'); // a prévia acompanha a troca
+    expect(criadas[0].trocar).toHaveBeenCalledWith('eco');
+
+    await voz.entrar('g', 'sala');
+    expect(voz.ouvindoMinhaVoz).toBe(false);
+    expect(criadas[0].destruir).toHaveBeenCalled();
+    expect(previa.track.stop).toHaveBeenCalled();
+  });
+
+  it('"ouvir minha voz" na chamada usa o microfone dela e acaba ao sair', async () => {
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: efeitoFalso().criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+
+    await voz.alternarOuvirMinhaVoz();
+    expect(voz.ouvindoMinhaVoz).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await voz.sair();
+    expect(voz.ouvindoMinhaVoz).toBe(false);
+  });
+});

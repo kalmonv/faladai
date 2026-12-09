@@ -1,0 +1,83 @@
+# Áudio
+
+Canais de voz (`tipo: 'voz'`) dentro de cada grupo. Cada participante envia o microfone direto para os demais
+(malha P2P, `sendMedia` do peerlink). Código principal: `src/app/voz.js`.
+
+## Presença na voz
+
+- Quem está em cada canal é **presença efêmera** da sala (não vai para o log do grupo).
+- A presença também anuncia se a pessoa está com câmera ou tela ligada (ver [video.md](video.md)).
+
+## Codec (Opus)
+
+`src/net/opus.js` ajusta o SDP de cada conexão para receber áudio com:
+
+- **DTX**: silêncio quase não gasta banda;
+- **FEC**: correção de perda de pacotes;
+- **mono** e até **32 kbps**.
+
+O microfone sai com prioridade alta (`setParameters`): quando falta banda, o vídeo cai antes da voz.
+
+## Supressão de ruído
+
+Botão **Ruído** no painel de voz (ligado por padrão no desktop). O microfone passa por um filtro de IA
+(WebAssembly num AudioWorklet) e a supressão nativa do navegador é desligada — `src/app/supressor.js`.
+
+| Motor | Biblioteca | Observação |
+| --- | --- | --- |
+| RNNoise (padrão) | `@sapphi-red/web-noise-suppressor` | Leve, ~115 KB gzip |
+| DeepFilterNet3 | `denoise-voice-clarity` | Melhor em ruídos variáveis; ~10 MB gzip e mais CPU |
+
+Se o motor escolhido não roda, cai para o RNNoise; se nenhum roda, usa a supressão do navegador.
+Cada `.wasm` só é baixado na primeira vez e fica no cache do PWA.
+
+## Efeitos de voz
+
+Botão **Voz** no painel de voz (menu com os efeitos) e bloco **Efeito de voz** em Configurações → Voz e vídeo.
+A escolha fica salva entre chamadas (`efeitoVoz` na config) — `src/app/efeitos.js`.
+
+```
+microfone (eco/ganho do navegador) → supressor de ruído → medidor de volume → EFEITO → envio (Opus) → peers
+```
+
+- O efeito vem **depois** do supressor (a IA trataria a voz alterada como ruído) e o medidor lê o áudio
+  **antes** dele (eco e reverberação não seguram a detecção de voz aberta).
+- Sem efeito, a cadeia nem é montada. Depois de montada, trocar de efeito não muda o stream enviado: a troca é
+  instantânea e não reabre o microfone.
+- Quem ouve recebe só o áudio modificado: nada vai para o log ou para a presença.
+
+| Efeito | Como é feito |
+| --- | --- |
+| Robô | Modulação em anel (40 Hz) + pente metálico curto |
+| Grave / Esquilo | Tom −6 / +7 semitons (AudioWorklet `src/app/tom.worklet.js`) |
+| Rádio | Só a faixa 600–2800 Hz, com saturação |
+| Eco | Repetição a cada 300 ms, cada vez mais baixa e abafada |
+| Caverna | Reverberação de 2,5 s (resposta ao impulso gerada em código) |
+| Demônio | Tom −9 semitons + distorção + reverberação |
+
+Os efeitos de tom precisam de AudioWorklet e acrescentam ~20 ms de atraso; os demais usam só nós nativos.
+Se um efeito não puder rodar ao entrar na chamada, a voz sai normal e o botão mostra um alerta.
+
+**Ouvir minha voz** (nas configurações) toca nos alto-falantes o que os outros ouvem. Na chamada usa o microfone
+dela; fora, abre um microfone só para a prévia (sem a supressão por IA). Use fone.
+
+## Controles do usuário
+
+- **Modo de entrada**: detecção de voz ou **apertar para falar** (tecla configurável; no celular, botão
+  "Segure para falar") — `src/ui/teclasVoz.js`, `src/ui/config/ModoMic.vue`.
+- **Sensibilidade**: limiar em dB com medidor ao vivo — `src/ui/config/SensibilidadeMic.vue`.
+- **Volume por pessoa** (0–200%) e **silenciar para mim**: salvos só no aparelho. Acima de 100% o áudio passa
+  por um `GainNode`.
+- **Dispositivos**: escolha de microfone e alto-falante nas configurações de voz.
+
+## Moderação
+
+- **Silenciar** (`voz.silenciar`, no log): vale até ser desfeito; ninguém toca o áudio da pessoa e o app dela
+  para de transmitir.
+- **Tirar do canal** (`voz-expulsar`, fora do log): a pessoa sai, mas pode voltar.
+
+## Limitações
+
+- O navegador só libera o microfone em contexto seguro (HTTPS ou `localhost`).
+- Apertar para falar pelo teclado só funciona com a aba em foco.
+- Volume acima de 100% pode escapar do cancelamento de eco em alguns navegadores (use fone).

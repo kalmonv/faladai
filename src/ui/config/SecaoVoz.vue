@@ -5,6 +5,7 @@ import { NOME_MOTOR } from '../../app/voz.js';
 import Bloco from '../comum/Bloco.vue';
 import Interruptor from '../comum/Interruptor.vue';
 import Dispositivos from './Dispositivos.vue';
+import EfeitoVoz from './EfeitoVoz.vue';
 import ModoMic from './ModoMic.vue';
 import SensibilidadeMic from './SensibilidadeMic.vue';
 
@@ -68,6 +69,7 @@ const filtro = doApp(() => {
       <span v-if="filtro.icone" class="mr-1" :class="filtro.icone"></span>{{ filtro.status }}
     </p>
   </Bloco>
+  <EfeitoVoz />
   <Bloco titulo="Dispositivos">
     <Dispositivos />
   </Bloco>
