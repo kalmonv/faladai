@@ -6,7 +6,7 @@
 // Tamanho dos quadros: calculado em JS a partir do espaço do <main> (sem barra de rolagem). O palco usa até
 // 45% da altura (70% com um quadro em destaque); escolhe o número de colunas que deixa os quadros 16:9 maiores.
 // Em destaque: o quadro escolhido ocupa a largura e o resto da altura, e os outros vão numa faixa embaixo.
-// O vídeo usa object-contain: telas de qualquer proporção cabem inteiras no quadro.
+// O vídeo é absoluto sobre o quadro com object-contain: telas de qualquer proporção cabem inteiras.
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { abrirMenuVoz } from '../estado-ui.js';
