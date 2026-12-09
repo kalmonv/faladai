@@ -9,10 +9,10 @@ import FormRestaurar from '../FormRestaurar.vue';
 defineProps({ convite: Boolean });
 
 const RECURSOS = [
-  ['🔑', 'Sem cadastro', 'Nada de e-mail nem senha: sua identidade é uma chave criada neste aparelho.'],
-  ['🔗', 'Direto entre vocês', 'As mensagens vão de aparelho para aparelho, cifradas. Nenhum servidor guarda suas conversas.'],
-  ['🎙', 'Voz, vídeo e tela', 'Canais de voz com supressão de ruído, câmera e compartilhamento de tela.'],
-  ['🛡', 'Grupos fechados', 'Quem entra pelo convite só participa depois que um admin aceitar.'],
+  ['icon-[lucide--key-round]', 'Sem cadastro', 'Nada de e-mail nem senha: sua identidade é uma chave criada neste aparelho.'],
+  ['icon-[lucide--link]', 'Direto entre vocês', 'As mensagens vão de aparelho para aparelho, cifradas. Nenhum servidor guarda suas conversas.'],
+  ['icon-[lucide--mic]', 'Voz, vídeo e tela', 'Canais de voz com supressão de ruído, câmera e compartilhamento de tela.'],
+  ['icon-[lucide--shield]', 'Grupos fechados', 'Quem entra pelo convite só participa depois que um admin aceitar.'],
 ];
 
 const { app } = usarApp();
@@ -64,7 +64,7 @@ onMounted(() => campo.value?.focus());
         </p>
         <ul class="grid gap-3 sm:grid-cols-2">
           <li v-for="[icone, titulo, texto] in RECURSOS" :key="titulo" class="flex gap-3 rounded-lg bg-fundo-1 p-3.5">
-            <span class="text-2xl">{{ icone }}</span>
+            <span class="flex-none text-2xl text-destaque-claro" :class="icone"></span>
             <div>
               <strong class="text-sm text-white">{{ titulo }}</strong>
               <p class="mt-0.5 text-[13px] text-texto-fraco">{{ texto }}</p>
@@ -75,13 +75,13 @@ onMounted(() => campo.value?.focus());
           Como não há servidor, o histórico de um grupo chega quando alguém dele estiver online. Faça backup em Configurações: sem conta,
           não há "esqueci minha senha".
         </p>
-        <button v-if="instalavel" type="button" class="btn btn-sec btn-md self-start" @click="instalar">⬇ Instalar app</button>
+        <button v-if="instalavel" type="button" class="btn btn-sec btn-md self-start" @click="instalar"><span class="icon-[lucide--download]"></span> Instalar app</button>
       </div>
 
       <section class="flex flex-col gap-4 rounded-xl bg-fundo-2 p-6 shadow-2xl">
         <template v-if="tela === 'iniciar'">
           <div v-if="convite" class="rounded bg-destaque/15 px-3 py-2.5 text-sm text-destaque-claro">
-            📨 Você foi convidado para um grupo. Escolha um apelido para entrar.
+            <span class="icon-[lucide--mail] mr-1"></span> Você foi convidado para um grupo. Escolha um apelido para entrar.
           </div>
           <form class="flex flex-col gap-3" @submit.prevent="iniciar">
             <label for="apelido-inicio" class="text-lg font-semibold text-white">Como quer ser chamado?</label>
@@ -105,7 +105,7 @@ onMounted(() => campo.value?.focus());
         </template>
 
         <template v-else>
-          <button type="button" class="self-start text-sm text-link hover:underline" @click="voltar">← Voltar</button>
+          <button type="button" class="self-start text-sm text-link hover:underline" @click="voltar"><span class="icon-[lucide--arrow-left]"></span> Voltar</button>
           <h2 class="text-lg font-semibold text-white">Restaurar backup</h2>
           <p class="ajuda">
             Abra o arquivo .faladai (backup completo) ou o código da identidade, gerados em Configurações → Backup no seu outro aparelho.

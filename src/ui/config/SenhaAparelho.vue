@@ -44,7 +44,7 @@ async function remover() {
       Guarda sua chave privada cifrada: ao abrir o faladai neste aparelho, a senha é pedida. Assim, quem pegar o aparelho não consegue
       se passar por você. (As conversas guardadas aqui não são cifradas.) Sem conta, não há como recuperar a senha: tenha um backup.
     </p>
-    <p class="text-sm">{{ comSenha ? '🔒 Protegida por senha' : '🔓 Sem senha' }}</p>
+    <p class="text-sm"><span class="mr-1" :class="comSenha ? 'icon-[lucide--lock]' : 'icon-[lucide--lock-open]'"></span>{{ comSenha ? 'Protegida por senha' : 'Sem senha' }}</p>
     <form v-if="editando" class="flex flex-col gap-2" @submit.prevent="salvar">
       <input v-model="nova" type="password" class="campo" :placeholder="`Nova senha (mín. ${SENHA_MIN})`" autocomplete="new-password" />
       <input v-model="repetir" type="password" class="campo" placeholder="Repita a senha" autocomplete="new-password" />

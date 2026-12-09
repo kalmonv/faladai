@@ -145,20 +145,20 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
           :title="silenciado ? 'Grupo silenciado: clique para voltar a notificar' : 'Silenciar notificações deste grupo'"
           @click="alternarSilencio"
         >
-          {{ silenciado ? '🔕' : '🔔' }}
+          <span :class="silenciado ? 'icon-[lucide--bell-off]' : 'icon-[lucide--bell]'"></span>
         </button>
       </div>
       <div class="mx-3 mt-3 flex gap-1.5">
         <button type="button" class="btn flex-1" @click="copiarConvite">Copiar convite</button>
         <button v-if="g.souAdmin" type="button" class="btn btn-sec px-3" title="Revogar convite (gera um link novo)" @click="revogarConvite">
-          ↻
+          <span class="icon-[lucide--refresh-cw]"></span>
         </button>
       </div>
 
       <div class="flex flex-1 flex-col overflow-y-auto pb-2">
         <div class="flex items-center justify-between px-4 pt-4 pb-1 text-xs font-bold text-texto-fraco">
           <span>CANAIS DE TEXTO</span>
-          <button v-if="souDono" type="button" class="mini" title="Criar canal" @click="criarCanal('texto')">+</button>
+          <button v-if="souDono" type="button" class="mini" title="Criar canal" @click="criarCanal('texto')"><span class="icon-[lucide--plus]"></span></button>
         </div>
         <div v-for="(c, i) in textos" :key="c.id" class="group relative mx-2 flex items-center">
           <!-- bolinha de não lidas, como no Discord -->
@@ -174,27 +174,28 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
             </span>
           </button>
           <span v-if="souDono" class="hidden flex-none items-center group-focus-within:flex group-hover:flex toque:flex">
-            <button type="button" :class="botaoGerenciar" title="Renomear" @click="renomear(c)">✎</button>
-            <button v-if="i > 0" type="button" :class="botaoGerenciar" title="Subir" @click="mover(c, -1)">↑</button>
-            <button v-if="i < textos.length - 1" type="button" :class="botaoGerenciar" title="Descer" @click="mover(c, 1)">↓</button>
-            <button type="button" :class="botaoGerenciar" title="Apagar canal" @click="apagar(c)">🗑</button>
+            <button type="button" :class="botaoGerenciar" title="Renomear" @click="renomear(c)"><span class="icon-[lucide--pencil]"></span></button>
+            <button v-if="i > 0" type="button" :class="botaoGerenciar" title="Subir" @click="mover(c, -1)"><span class="icon-[lucide--arrow-up]"></span></button>
+            <button v-if="i < textos.length - 1" type="button" :class="botaoGerenciar" title="Descer" @click="mover(c, 1)"><span class="icon-[lucide--arrow-down]"></span></button>
+            <button type="button" :class="botaoGerenciar" title="Apagar canal" @click="apagar(c)"><span class="icon-[lucide--trash-2]"></span></button>
           </span>
         </div>
 
         <div class="flex items-center justify-between px-4 pt-4 pb-1 text-xs font-bold text-texto-fraco">
           <span>CANAIS DE VOZ</span>
-          <button v-if="souDono" type="button" class="mini" title="Criar canal" @click="criarCanal('voz')">+</button>
+          <button v-if="souDono" type="button" class="mini" title="Criar canal" @click="criarCanal('voz')"><span class="icon-[lucide--plus]"></span></button>
         </div>
         <template v-for="(c, i) in vozes" :key="c.id">
           <div class="group mx-2 flex items-center">
             <button type="button" :class="canalClasse(c.conectado, false)" @click="entrarVoz(c.id)">
-              <span class="reticencias">🔊 {{ c.nome }}</span>
+              <span class="icon-[lucide--volume-2] flex-none"></span>
+              <span class="reticencias">{{ c.nome }}</span>
             </button>
             <span v-if="souDono" class="hidden flex-none items-center group-focus-within:flex group-hover:flex toque:flex">
-              <button type="button" :class="botaoGerenciar" title="Renomear" @click="renomear(c)">✎</button>
-              <button v-if="i > 0" type="button" :class="botaoGerenciar" title="Subir" @click="mover(c, -1)">↑</button>
-              <button v-if="i < vozes.length - 1" type="button" :class="botaoGerenciar" title="Descer" @click="mover(c, 1)">↓</button>
-              <button type="button" :class="botaoGerenciar" title="Apagar canal" @click="apagar(c)">🗑</button>
+              <button type="button" :class="botaoGerenciar" title="Renomear" @click="renomear(c)"><span class="icon-[lucide--pencil]"></span></button>
+              <button v-if="i > 0" type="button" :class="botaoGerenciar" title="Subir" @click="mover(c, -1)"><span class="icon-[lucide--arrow-up]"></span></button>
+              <button v-if="i < vozes.length - 1" type="button" :class="botaoGerenciar" title="Descer" @click="mover(c, 1)"><span class="icon-[lucide--arrow-down]"></span></button>
+              <button type="button" :class="botaoGerenciar" title="Apagar canal" @click="apagar(c)"><span class="icon-[lucide--trash-2]"></span></button>
             </span>
           </div>
           <component
@@ -209,14 +210,14 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
           >
             <Avatar :pub="p.autor" :nome="nomeNoGrupo(estado, p.autor)" :grupo="g.id" :falante="p.chave" tamanho="size-6 text-[10px]" />
             <span class="reticencias flex-1">{{ nomeNoGrupo(estado, p.autor) }}</span>
-            <span v-if="p.tela" title="Compartilhando a tela">🖥</span>
-            <span v-if="p.camera" title="Câmera ligada">📷</span>
-            <!-- Ensurdecer também silencia o microfone: mostra só o 🔕. -->
-            <span v-if="p.mutadoPorMim" title="Silenciado por você">🔈</span>
-            <span v-if="p.silenciado" class="text-perigo" title="Silenciado por um admin">🚫</span>
-            <span v-else-if="p.surdo" title="Ensurdecido (não está ouvindo)">🔕</span>
-            <span v-else-if="p.semMic" title="Sem microfone (só ouvindo)">👂</span>
-            <span v-else-if="p.mudo" title="Mudo">🔇</span>
+            <span v-if="p.tela" title="Compartilhando a tela" class="icon-[lucide--monitor-up]"></span>
+            <span v-if="p.camera" title="Câmera ligada" class="icon-[lucide--video]"></span>
+            <!-- Ensurdecer também silencia o microfone: mostra só o fone riscado. -->
+            <span v-if="p.mutadoPorMim" title="Silenciado por você" class="icon-[lucide--volume-x]"></span>
+            <span v-if="p.silenciado" class="icon-[lucide--ban] text-perigo" title="Silenciado por um admin"></span>
+            <span v-else-if="p.surdo" title="Ensurdecido (não está ouvindo)" class="icon-[lucide--headphone-off]"></span>
+            <span v-else-if="p.semMic" title="Sem microfone (só ouvindo)" class="icon-[lucide--ear]"></span>
+            <span v-else-if="p.mudo" title="Mudo" class="icon-[lucide--mic-off]"></span>
           </component>
         </template>
       </div>
@@ -243,7 +244,7 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
           <span class="size-2.5 flex-none rounded-full" :class="s.cor" />
           <span class="flex-1">{{ s.nome }}</span>
           <small v-if="s.dica" class="text-texto-fraco">{{ s.dica }}</small>
-          <span v-if="s.id === voz.status" class="text-xs">✓</span>
+          <span v-if="s.id === voz.status" class="icon-[lucide--check] text-xs"></span>
         </button>
       </div>
       <button
@@ -258,15 +259,15 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
           <div class="truncate text-xs text-texto-fraco">{{ nomeStatus }}{{ g ? ` · ${g.conectados} peer(s)` : '' }}</div>
         </div>
       </button>
-      <button v-if="voz.semMic" type="button" class="mini" disabled title='Sem microfone — use "Tentar de novo" no painel de voz'>🚫</button>
-      <button v-else-if="voz.silenciado && !voz.mudo" type="button" class="mini text-perigo" disabled title="Um admin silenciou você na voz">🚫</button>
+      <button v-if="voz.semMic" type="button" class="mini" disabled title='Sem microfone — use "Tentar de novo" no painel de voz'><span class="icon-[lucide--ear]"></span></button>
+      <button v-else-if="voz.silenciado && !voz.mudo" type="button" class="mini text-perigo" disabled title="Um admin silenciou você na voz"><span class="icon-[lucide--ban]"></span></button>
       <button v-else type="button" class="mini" :title="voz.mudo ? 'Ativar microfone' : 'Silenciar microfone'" @click="app.voz.alternarMudo()">
-        {{ voz.mudo ? '🔇' : '🎤' }}
+        <span :class="voz.mudo ? 'icon-[lucide--mic-off]' : 'icon-[lucide--mic]'"></span>
       </button>
       <button type="button" class="mini" :title="voz.surdo ? 'Voltar a ouvir' : 'Ensurdecer'" @click="app.voz.alternarSurdo()">
-        {{ voz.surdo ? '🔕' : '🎧' }}
+        <span :class="voz.surdo ? 'icon-[lucide--headphone-off]' : 'icon-[lucide--headphones]'"></span>
       </button>
-      <button type="button" class="mini" title="Configurações" @click="abrirConfiguracoes()">⚙</button>
+      <button type="button" class="mini" title="Configurações" @click="abrirConfiguracoes()"><span class="icon-[lucide--settings]"></span></button>
     </div>
   </aside>
 </template>

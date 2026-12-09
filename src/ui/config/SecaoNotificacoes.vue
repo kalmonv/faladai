@@ -56,7 +56,7 @@ const reativar = (id) => app.config.definir({ gruposSilenciados: app.config.get(
     </label>
     <p v-if="cfg.ocupado" class="aviso">Seu status é "Não perturbe": nenhuma notificação aparece enquanto ele estiver ligado.</p>
     <p class="ajuda">
-      Mensagens do canal que você está vendo não notificam. Para silenciar um grupo, use o 🔔 ao lado do nome dele.
+      Mensagens do canal que você está vendo não notificam. Para silenciar um grupo, use o <span class="icon-[lucide--bell]"></span> ao lado do nome dele.
     </p>
   </Bloco>
 
@@ -86,7 +86,8 @@ const reativar = (id) => app.config.definir({ gruposSilenciados: app.config.get(
 
   <Bloco v-if="cfg.silenciados.length" titulo="Grupos silenciados">
     <div v-for="g in cfg.silenciados" :key="g.id" class="flex w-full items-center gap-2 rounded bg-fundo-1 px-2.5 py-2">
-      <span class="reticencias flex-1">🔕 {{ g.nome ?? 'Sincronizando…' }}</span>
+      <span class="icon-[lucide--bell-off] flex-none"></span>
+          <span class="reticencias flex-1">{{ g.nome ?? 'Sincronizando…' }}</span>
       <button type="button" class="btn btn-sec btn-xs" @click="reativar(g.id)">Voltar a notificar</button>
     </div>
   </Bloco>

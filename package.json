@@ -13,11 +13,13 @@
   "dependencies": {
     "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "dexie": "^4.4.7",
+    "fake-indexeddb": "^6.2.9",
     "peerlink": "github:kalmonv/peerlink",
-    "vue": "^3.5.47",
-    "fake-indexeddb": "^6.2.9"
+    "vue": "^3.5.47"
   },
   "devDependencies": {
+    "@iconify-json/lucide": "^1.2.165",
+    "@iconify/tailwind4": "^1.2.3",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^6.1.1",
     "tailwindcss": "^4.3.5",

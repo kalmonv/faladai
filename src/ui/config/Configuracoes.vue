@@ -11,12 +11,12 @@ import SecaoConexao from './SecaoConexao.vue';
 import SecaoArmazenamento from './SecaoArmazenamento.vue';
 
 const SECOES = [
-  { id: 'perfil', titulo: 'Perfil e identidade', icone: '👤', comp: SecaoPerfil },
-  { id: 'notificacoes', titulo: 'Notificações', icone: '🔔', comp: SecaoNotificacoes },
-  { id: 'backup', titulo: 'Backup', icone: '🗂', comp: SecaoBackup },
-  { id: 'voz', titulo: 'Voz e vídeo', icone: '🎙', comp: SecaoVoz },
-  { id: 'conexao', titulo: 'Conexão', icone: '🌐', comp: SecaoConexao },
-  { id: 'armazenamento', titulo: 'Armazenamento', icone: '💾', comp: SecaoArmazenamento },
+  { id: 'perfil', titulo: 'Perfil e identidade', icone: 'icon-[lucide--user]', comp: SecaoPerfil },
+  { id: 'notificacoes', titulo: 'Notificações', icone: 'icon-[lucide--bell]', comp: SecaoNotificacoes },
+  { id: 'backup', titulo: 'Backup', icone: 'icon-[lucide--folder-archive]', comp: SecaoBackup },
+  { id: 'voz', titulo: 'Voz e vídeo', icone: 'icon-[lucide--mic]', comp: SecaoVoz },
+  { id: 'conexao', titulo: 'Conexão', icone: 'icon-[lucide--globe]', comp: SecaoConexao },
+  { id: 'armazenamento', titulo: 'Armazenamento', icone: 'icon-[lucide--hard-drive]', comp: SecaoArmazenamento },
 ];
 
 const conteudo = ref(null);
@@ -46,10 +46,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTeclar));
           :class="s.id === atual().id ? 'bg-fundo-4 text-white' : 'text-texto-fraco hover:bg-fundo-3 hover:text-texto'"
           @click="configuracoes = s.id"
         >
-          {{ s.icone }} {{ s.titulo }}
+          <span class="mr-1.5" :class="s.icone"></span>{{ s.titulo }}
         </button>
       </nav>
-      <button type="button" class="mini mr-1 flex-none p-3 text-xl md:hidden" title="Fechar" @click="fechar">✕</button>
+      <button type="button" class="mini mr-1 flex-none p-3 text-xl md:hidden" title="Fechar" @click="fechar"><span class="icon-[lucide--x]"></span></button>
     </div>
     <div class="relative flex min-h-0 min-w-0 flex-1 md:flex-[1_1_800px]">
       <div ref="conteudo" class="w-full max-w-[740px] overflow-y-auto px-4 pt-4 pb-10 md:px-10 md:pt-[60px] md:pb-20">
@@ -62,7 +62,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTeclar));
         title="Fechar (Esc)"
         @click="fechar"
       >
-        ✕
+        <span class="icon-[lucide--x]"></span>
       </button>
     </div>
   </div>

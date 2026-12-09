@@ -1,7 +1,12 @@
 <script setup>
 // Vídeos do canal de voz: telas compartilhadas primeiro, depois as pessoas (câmera ou avatar grande).
 // Clique destaca um quadro; duplo clique abre em tela cheia.
-import { computed, ref, watch } from 'vue';
+//
+// Tamanho dos quadros: calculado em JS a partir do espaço do <main> (sem barra de rolagem). O palco usa até
+// 45% da altura (70% com um quadro em destaque); escolhe o número de colunas que deixa os quadros 16:9 maiores.
+// Em destaque: o quadro escolhido ocupa a largura e o resto da altura, e os outros vão numa faixa embaixo.
+// O vídeo usa object-contain: telas de qualquer proporção cabem inteiras no quadro.
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { abrirMenuVoz } from '../estado-ui.js';
 import { nomeNoGrupo } from '../util.js';
@@ -24,7 +29,7 @@ const quadros = doApp(() => {
 
   const telas = videos
     .filter((v) => v.tipo === 'tela')
-    .map((v) => ({ id: v.chave, stream: v.stream, texto: `🖥 ${v.peerId === 'eu' ? 'Sua tela' : 'Tela de ' + rotulo(v.peerId)}` }));
+    .map((v) => ({ id: v.chave, stream: v.stream, icone: 'icon-[lucide--monitor-up]', texto: v.peerId === 'eu' ? 'Sua tela' : 'Tela de ' + rotulo(v.peerId) }));
   const pessoas = participantes.map((p) => {
     const cam = camera.get(p.chave);
     return {
@@ -35,7 +40,7 @@ const quadros = doApp(() => {
       autor: p.autor,
       eu: p.chave === 'eu',
       texto: rotulo(p.chave),
-      status: p.silenciado ? '🚫' : p.surdo ? '🔕' : p.semMic ? '👂' : p.mudo ? '🔇' : p.mutadoPorMim ? '🔈' : '',
+      icone: p.silenciado ? 'icon-[lucide--ban]' : p.surdo ? 'icon-[lucide--headphone-off]' : p.semMic ? 'icon-[lucide--ear]' : p.mudo ? 'icon-[lucide--mic-off]' : p.mutadoPorMim ? 'icon-[lucide--volume-x]' : '',
     };
   });
   return [...telas, ...pessoas];
@@ -46,7 +51,68 @@ watch(quadros, (q) => {
   if (foco.value && !q.some((x) => x.id === foco.value)) foco.value = null;
 });
 
+// ---------- tamanho dos quadros ----------
+
+const PROPORCAO = 16 / 9;
+const ESPACO = 8; // gap-2 entre quadros e p-2 em volta
+const MAX_SO_AVATARES = 320; // sem nenhum vídeo, quadros menores: o palco não toma metade do chat
+const MIN = 80;
+
+const raiz = ref(null);
+const area = ref({ w: 0, h: 0 }); // tamanho do <main> em que o palco está
+let observador = null;
+watch(raiz, (el) => {
+  observador?.disconnect();
+  observador = null;
+  const pai = el?.parentElement;
+  if (!pai || typeof ResizeObserver === 'undefined') return;
+  const medir = () => (area.value = { w: pai.clientWidth, h: pai.clientHeight });
+  medir();
+  observador = new ResizeObserver(medir);
+  observador.observe(pai);
+}, { flush: 'post' }); // depois do DOM: o ref do <section> já está ligado
+onBeforeUnmount(() => observador?.disconnect());
+
+/** Colunas que deixam n quadros 16:9 maiores dentro de W×H (empate: menos linhas, palco mais baixo). */
+function grade(n, W, H, maxW) {
+  let melhor = null;
+  for (let cols = 1; cols <= n; cols++) {
+    const linhas = Math.ceil(n / cols);
+    const w = Math.min((W - ESPACO * (cols - 1)) / cols, ((H - ESPACO * (linhas - 1)) / linhas) * PROPORCAO, maxW);
+    if (!melhor || w > melhor.w + 0.5 || (Math.abs(w - melhor.w) <= 0.5 && linhas < melhor.linhas)) melhor = { linhas, w };
+  }
+  return melhor.w;
+}
+
+/** quadro.id -> { width, height } em px; null até medir. */
+const tamanhos = computed(() => {
+  const q = quadros.value;
+  const W = area.value.w - 2 * ESPACO;
+  if (!q.length || W <= 0) return null;
+  const H = area.value.h * (foco.value ? 0.7 : 0.45) - 2 * ESPACO;
+  const px = (w, h = w / PROPORCAO) => ({ width: `${Math.max(MIN, Math.floor(w))}px`, height: `${Math.max(MIN / PROPORCAO, Math.floor(h))}px` });
+  const mapa = new Map();
+
+  if (foco.value) {
+    const outros = q.filter((x) => x.id !== foco.value);
+    const faixa = outros.length ? Math.min(90, H * 0.25) : 0; // altura da faixa de baixo
+    mapa.set(foco.value, px(W, H - (outros.length ? faixa + ESPACO : 0)));
+    const w = Math.min(faixa * PROPORCAO, (W - ESPACO * (outros.length - 1)) / outros.length);
+    for (const x of outros) mapa.set(x.id, px(w));
+    return mapa;
+  }
+  const w = grade(q.length, W, H, q.some((x) => x.stream) ? Infinity : MAX_SO_AVATARES);
+  for (const x of q) mapa.set(x.id, px(w));
+  return mapa;
+});
+
 const comFoco = computed(() => !!foco.value);
+// Em destaque, o quadro escolhido vem primeiro (ocupa a linha de cima; os outros ficam na faixa de baixo).
+const exibidos = computed(() => {
+  const q = quadros.value;
+  const i = q.findIndex((x) => x.id === foco.value);
+  return i <= 0 ? q : [q[i], ...q.slice(0, i), ...q.slice(i + 1)];
+});
 const alternarFoco = (id) => (foco.value = foco.value === id ? null : id);
 const telaCheia = (ev) => ev.currentTarget.requestFullscreen?.();
 // Botão direito (ou toque longo): volume e opções de quem está no quadro.
@@ -56,23 +122,25 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
 <template>
   <section
     v-if="quadros.length"
-    class="grid flex-none auto-rows-[minmax(140px,auto)] grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2 overflow-y-auto bg-palco p-2"
-    :class="comFoco ? 'max-h-[70%]' : 'max-h-[45%]'"
+    ref="raiz"
+    class="flex flex-none flex-wrap content-center justify-center gap-2 overflow-hidden bg-palco p-2"
+    :class="!tamanhos && 'invisible'"
   >
     <div
-      v-for="q in quadros"
+      v-for="q in exibidos"
       :key="q.id"
-      class="relative grid aspect-video cursor-pointer place-items-center overflow-hidden rounded-lg bg-fundo-0"
-      :class="[foco === q.id && 'col-span-full', q.falante && falando.has(q.falante) && 'outline-3 -outline-offset-3 outline-sucesso']"
+      class="relative grid flex-none cursor-pointer place-items-center overflow-hidden rounded-lg bg-fundo-0"
+      :class="[q.falante && falando.has(q.falante) && 'outline-3 -outline-offset-3 outline-sucesso']"
+      :style="tamanhos?.get(q.id)"
       :title="q.autor && !q.eu ? 'Clique para destacar; duplo clique para tela cheia; botão direito para volume e opções' : 'Clique para destacar; duplo clique para tela cheia'"
       @click="alternarFoco(q.id)"
       @contextmenu.prevent="menu($event, q)"
       @dblclick="telaCheia"
     >
       <VideoStream v-if="q.stream" :stream="q.stream" :espelho="q.espelho" />
-      <Avatar v-else :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="size-18 text-2xl" />
+      <Avatar v-else :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="aspect-square h-[55%] max-h-18 text-2xl" />
       <div class="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded bg-black/65 px-2 py-0.5 text-[13px]">
-        <span v-if="q.status" class="mr-1">{{ q.status }}</span>{{ q.texto }}
+        <span v-if="q.icone" class="mr-1" :class="q.icone"></span>{{ q.texto }}
       </div>
     </div>
   </section>

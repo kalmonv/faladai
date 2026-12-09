@@ -57,10 +57,10 @@ const base = 'grid size-12 flex-none place-items-center font-semibold transition
       </span>
     </div>
     <button type="button" title="Criar grupo" :class="[base, 'rounded-full bg-fundo-2 text-[22px] text-sucesso hover:rounded-2xl hover:bg-sucesso hover:text-white']" @click="criarGrupo">
-      +
+      <span class="icon-[lucide--plus]"></span>
     </button>
     <button type="button" title="Entrar com convite" :class="[base, 'rounded-full bg-fundo-2 text-[22px] text-sucesso hover:rounded-2xl hover:bg-sucesso hover:text-white']" @click="entrarConvite">
-      ⇲
+      <span class="icon-[lucide--link]"></span>
     </button>
   </nav>
 </template>

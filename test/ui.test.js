@@ -103,7 +103,7 @@ describe('interface (fumaça)', () => {
     expect(html2).toContain('<strong class="font-bold">mundo</strong>');
     expect(html2).toContain('href="https://exemplo.com"');
     expect(html2).toContain('@Ana');
-    expect(html2).toContain('📌');
+    expect(html2).toContain('icon-[lucide--pin]');
     for (const t of ['Turma', 'olá, ', 'respondendo', '👍', 'nota.txt', 'Copiar convite', 'ONLINE', 'Aprovar novos membros', 'Disponível']) {
       expect(html).toContain(t);
     }

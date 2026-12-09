@@ -21,8 +21,8 @@ async function proteger() {
     <p class="ajuda">
       <template v-if="persistente === undefined">Verificando…</template>
       <template v-else-if="persistente === null">Este navegador não informa se os dados estão protegidos.</template>
-      <template v-else-if="persistente">✅ Protegido: o navegador não apagará os dados do app sozinho.</template>
-      <template v-else>⚠ Não protegido: se faltar espaço, o navegador pode apagar os dados do app (inclusive sua identidade).</template>
+      <template v-else-if="persistente"><span class="icon-[lucide--circle-check] text-sucesso"></span> Protegido: o navegador não apagará os dados do app sozinho.</template>
+      <template v-else><span class="icon-[lucide--triangle-alert] text-alerta"></span> Não protegido: se faltar espaço, o navegador pode apagar os dados do app (inclusive sua identidade).</template>
     </p>
     <button v-if="persistente === false" type="button" class="btn btn-md self-start" @click="proteger">Proteger dados</button>
   </Bloco>

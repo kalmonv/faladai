@@ -90,15 +90,17 @@ const item = 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-
       <input v-model.number="volume" type="range" min="0" :max="max" step="5" class="mt-1 w-full accent-destaque" :disabled="info.mutado" />
     </label>
     <button type="button" role="menuitemcheckbox" :aria-checked="info.mutado" :class="item" @click="alternarMutado">
-      <span class="flex-1">{{ info.mutado ? '🔈 Voltar a ouvir' : '🔇 Silenciar para mim' }}</span>
+      <span :class="info.mutado ? 'icon-[lucide--volume-2]' : 'icon-[lucide--volume-x]'"></span>
+      <span class="flex-1">{{ info.mutado ? 'Voltar a ouvir' : 'Silenciar para mim' }}</span>
     </button>
     <template v-if="info.moderar">
       <div class="mx-2 my-1 border-t border-fundo-3" />
       <div class="px-2 pt-1 text-[11px] font-bold text-texto-fraco">MODERAÇÃO</div>
       <button type="button" role="menuitem" :class="item" @click="silenciar">
-        {{ info.silenciado ? '🎙 Permitir falar' : '🚫 Silenciar para todos' }}
+        <span :class="info.silenciado ? 'icon-[lucide--mic]' : 'icon-[lucide--ban]'"></span>
+        {{ info.silenciado ? 'Permitir falar' : 'Silenciar para todos' }}
       </button>
-      <button type="button" role="menuitem" :class="[item, 'text-perigo']" @click="desconectar">⏏ Desconectar da voz</button>
+      <button type="button" role="menuitem" :class="[item, 'text-perigo']" @click="desconectar"><span class="icon-[lucide--phone-off]"></span> Desconectar da voz</button>
     </template>
   </div>
 </template>

@@ -76,13 +76,14 @@ const botao = (ligado, alerta = false) => [
         <div class="text-sm font-semibold text-sucesso">Voz conectada</div>
         <div class="truncate text-xs text-texto-fraco">{{ v.local }}</div>
       </div>
-      <button type="button" class="text-lg text-perigo hover:text-white" title="Desconectar" @click="app.voz.sair()">✆</button>
+      <button type="button" class="text-lg text-perigo hover:text-white" title="Desconectar" @click="app.voz.sair()"><span class="icon-[lucide--phone-off]"></span></button>
     </div>
     <div v-if="v.semMic" class="mt-2 flex items-center gap-2 rounded bg-alerta/10 px-2 py-1.5 text-xs text-alerta">
-      <span class="flex-1" :title="v.motivo">👂 Só ouvindo — sem microfone</span>
+      <span class="icon-[lucide--ear] flex-none"></span>
+      <span class="flex-1" :title="v.motivo">Só ouvindo — sem microfone</span>
       <button type="button" class="btn btn-xs flex-none" @click="tentarMicrofone">Tentar de novo</button>
     </div>
-    <div v-if="v.silenciado" class="mt-2 rounded bg-perigo/15 px-2 py-1.5 text-xs text-perigo">🚫 Um admin silenciou você nesta voz</div>
+    <div v-if="v.silenciado" class="mt-2 rounded bg-perigo/15 px-2 py-1.5 text-xs text-perigo"><span class="icon-[lucide--ban]"></span> Um admin silenciou você nesta voz</div>
     <button
       v-else-if="v.ptt"
       type="button"
@@ -94,7 +95,7 @@ const botao = (ligado, alerta = false) => [
       @pointercancel="segurar($event, false)"
       @contextmenu.prevent
     >
-      {{ v.apertado ? '🎙 Falando…' : `🎙 Segure para falar · ${v.tecla}` }}
+      <span class="icon-[lucide--mic]"></span> {{ v.apertado ? 'Falando…' : `Segure para falar · ${v.tecla}` }}
     </button>
     <div class="mt-2 flex gap-1.5">
       <button
@@ -103,7 +104,7 @@ const botao = (ligado, alerta = false) => [
         :title="v.camera ? 'Desligar câmera' : 'Ligar câmera'"
         @click="usarMidia(() => app.voz.alternarCamera(), 'câmera')"
       >
-        📷 Câmera
+        <span class="icon-[lucide--video]"></span> Câmera
       </button>
       <button
         type="button"
@@ -111,10 +112,10 @@ const botao = (ligado, alerta = false) => [
         :title="v.tela ? 'Parar de compartilhar' : 'Compartilhar tela'"
         @click="usarMidia(() => app.voz.alternarTela(), 'tela')"
       >
-        🖥 Tela
+        <span class="icon-[lucide--monitor-up]"></span> Tela
       </button>
       <button type="button" :class="botao(v.supressao, v.falhou)" :title="v.tituloSupressao" @click="alternarSupressao">
-        {{ v.falhou ? '⚠ Ruído' : '✨ Ruído' }}
+        <span :class="v.falhou ? 'icon-[lucide--triangle-alert]' : 'icon-[lucide--audio-lines]'"></span> Ruído
       </button>
     </div>
   </div>

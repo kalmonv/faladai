@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Ícones Lucide em SVG via CSS: <span class="icon-[lucide--mic] size-4"></span> (só os usados entram no build). */
+@plugin "@iconify/tailwind4";
 
 /* Tema (cores no estilo escuro do app). Viram classes: bg-fundo-1, text-texto-fraco, border-borda... */
 @theme {
@@ -51,6 +53,8 @@
     -webkit-tap-highlight-color: transparent;
   }
   button:not(:disabled), [role='button'] { cursor: pointer; }
+  /* Ícones Lucide: alinhados ao texto e sem encolher em linhas flex. */
+  [class*='icon-[lucide--'] { vertical-align: -0.125em; flex-shrink: 0; }
 }
 
 /* Peças repetidas em vários componentes. */

@@ -21,11 +21,13 @@ const desafixar = (m) => agir(() => app.fixarMensagem(props.g.id, m.id, false), 
     @keydown.esc.stop="emit('fechar')"
   >
     <div class="flex items-center gap-2 border-b border-fundo-0 px-3 py-2">
-      <span class="flex-1 font-semibold">📌 Fixadas em #{{ canal.nome }}</span>
-      <button type="button" class="mini p-1" title="Fechar" @click="emit('fechar')">✕</button>
+      <span class="icon-[lucide--pin]"></span>
+      <span class="flex-1 font-semibold">Fixadas em #{{ canal.nome }}</span>
+      <button type="button" class="mini p-1" title="Fechar" @click="emit('fechar')"><span class="icon-[lucide--x]"></span></button>
     </div>
     <p v-if="!lista.length" class="ajuda p-3">
-      Nenhuma mensagem fixada neste canal.{{ souAdmin ? ' Use 📌 nas ações de uma mensagem para fixar.' : '' }}
+      Nenhuma mensagem fixada neste canal.
+      <template v-if="souAdmin">Use <span class="icon-[lucide--pin]"></span> nas ações de uma mensagem para fixar.</template>
     </p>
     <div class="overflow-y-auto p-1">
       <ItemMensagem v-for="m in lista" :key="m.id" :m="m" :g="g" @ir="emit('fechar')">
@@ -36,7 +38,7 @@ const desafixar = (m) => agir(() => app.fixarMensagem(props.g.id, m.id, false), 
           title="Desafixar"
           @click.stop="desafixar(m)"
         >
-          ✕
+          <span class="icon-[lucide--x]"></span>
         </button>
       </ItemMensagem>
     </div>

@@ -113,11 +113,11 @@ const apagar = () => {
         <div v-if="!agrupada" class="flex items-baseline gap-2">
           <strong class="font-semibold">{{ nome(m.autor) }}</strong>
           <span class="text-xs text-texto-fraco">{{ hora(m.hlc) }}</span>
-          <span v-if="m.fixada" class="text-xs" title="Mensagem fixada">📌</span>
+          <span v-if="m.fixada" class="icon-[lucide--pin] text-xs" title="Mensagem fixada"></span>
         </div>
         <div v-if="m.apagado" class="text-texto-fraco italic">mensagem apagada</div>
         <div v-else-if="m.texto" class="break-words whitespace-pre-wrap">
-          <span v-if="agrupada && m.fixada" class="mr-1 text-xs" title="Mensagem fixada">📌</span>
+          <span v-if="agrupada && m.fixada" class="icon-[lucide--pin] mr-1 text-xs" title="Mensagem fixada"></span>
           <TextoFormatado :texto="m.texto" :nome-de="nome" :eu="app.eu" /><span v-if="m.editado" class="text-[11px] text-texto-fraco"> (editado)</span>
         </div>
         <div v-if="m.anexos.length" class="mt-1 flex flex-col gap-1.5">
@@ -142,7 +142,7 @@ const apagar = () => {
             title="Adicionar reação"
             @click="escolherReacao"
           >
-            +
+            <span class="icon-[lucide--smile-plus]"></span>
           </button>
         </div>
       </div>
@@ -153,9 +153,9 @@ const apagar = () => {
       class="absolute -top-4 right-3 z-10 overflow-hidden rounded-md border border-fundo-0 bg-fundo-2 shadow md:right-4"
       :class="acoesAbertas ? 'flex' : 'hidden group-focus-within:flex group-hover:flex'"
     >
-      <button type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Reagir" @click="escolherReacao">😀</button>
-      <button type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Responder" @click="responderEsta">↩</button>
-      <button v-if="minha && m.texto" type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Editar" @click="editar">✎</button>
+      <button type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Reagir" @click="escolherReacao"><span class="icon-[lucide--smile-plus]"></span></button>
+      <button type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Responder" @click="responderEsta"><span class="icon-[lucide--reply]"></span></button>
+      <button v-if="minha && m.texto" type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Editar" @click="editar"><span class="icon-[lucide--pencil]"></span></button>
       <button
         v-if="souAdmin"
         type="button"
@@ -163,9 +163,9 @@ const apagar = () => {
         :title="m.fixada ? 'Desafixar' : 'Fixar'"
         @click="fixar"
       >
-        📌
+        <span class="icon-[lucide--pin]"></span>
       </button>
-      <button v-if="podeApagar" type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Apagar" @click="apagar">🗑</button>
+      <button v-if="podeApagar" type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Apagar" @click="apagar"><span class="icon-[lucide--trash-2]"></span></button>
     </div>
   </div>
 </template>

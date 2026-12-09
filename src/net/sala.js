@@ -8,7 +8,8 @@
 //   (O peerlink já garante, com o `secret`, que só quem tem o convite conecta e que não há intermediário.)
 //
 // Depois da prova (o que cada um recebe depende de core/acesso.js):
-//   { t: 'ola', voz, camera, tela, semMic, mudo, surdo, status } — minha presença: voz e status
+//   { t: 'ola', voz, camera, tela, semMic, mudo, surdo, status, pedir? } — minha presença: voz e status
+//                                                    (pedir = responda com o seu "ola"; usado ao aceitar alguém já conectado)
 //   { t: 'status', s }            — mudei de status ('online' | 'ausente' | 'ocupado')
 //   { t: 'digitando', canal }     — estou digitando neste canal (vale por alguns segundos)
 //   { t: 'voz', canal, camera, tela, semMic, mudo, surdo } — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei
@@ -183,10 +184,14 @@ export class Sala extends EventTarget {
     this.mudou();
   }
 
-  /** Minha presença de voz (só para membros aceitos). */
-  enviarOla(peer) {
+  /**
+   * Minha presença de voz (só para membros aceitos). `pedir`: peço o "ola" do outro de volta. Serve para quem
+   * acabou de ser aceito: o "ola" que ele mandou na conexão foi descartado aqui (ainda era pendente) e, do lado
+   * dele, nada muda (pendente troca tudo com todos), então ele não o reenviaria sozinho.
+   */
+  enviarOla(peer, { pedir = false } = {}) {
     const { canal, camera, tela, semMic, mudo, surdo } = this.minhaVoz;
-    this.enviar(peer, { t: 'ola', voz: canal, camera, tela, semMic, mudo, surdo, status: this.status });
+    this.enviar(peer, { t: 'ola', voz: canal, camera, tela, semMic, mudo, surdo, status: this.status, ...(pedir && { pedir: true }) });
   }
 
   /**
@@ -235,7 +240,7 @@ export class Sala extends EventTarget {
         a.completo = p.completo;
         mudou = true;
         if (p.completo) {
-          this.enviarOla(peer);
+          this.enviarOla(peer, { pedir: true });
           this.enviarResumo(peer);
         } else {
           this.presenca.delete(peer.id);
@@ -258,6 +263,7 @@ export class Sala extends EventTarget {
       case 'ola':
         if (!a.completo) return;
         this.presenca.set(peer.id, { autor: a.autor, ...estadoVoz(d.voz, d), status: statusValido(d.status) });
+        if (d.pedir === true) this.enviarOla(peer); // sem "pedir": a resposta não pede outra
         return this.mudou();
       case 'status': {
         const p = this.presenca.get(peer.id);
@@ -270,8 +276,14 @@ export class Sala extends EventTarget {
         return this.marcarDigitando(peer.id, a.autor, d.canal);
       case 'voz': {
         const p = this.presenca.get(peer.id);
-        if (!p) return;
-        Object.assign(p, estadoVoz(d.canal, d));
+        if (p) Object.assign(p, estadoVoz(d.canal, d));
+        else {
+          // Membro aceito sem "ola" registrado (o dele se perdeu ou foi descartado quando era pendente):
+          // a mensagem "voz" traz o estado completo, então cria a presença com ela e pede o "ola" (para o status).
+          if (!a.completo) return;
+          this.presenca.set(peer.id, { autor: a.autor, ...estadoVoz(d.canal, d), status: 'online' });
+          this.enviarOla(peer, { pedir: true });
+        }
         return this.mudou();
       }
       case 'voz-expulsar':

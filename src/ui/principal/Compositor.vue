@@ -146,7 +146,7 @@ function aoTeclar(ev) {
       return;
     }
   }
-  // No celular, Enter quebra a linha (como nos apps de mensagem) e envia-se pelo botão ➤.
+  // No celular, Enter quebra a linha (como nos apps de mensagem) e envia-se pelo botão de enviar.
   if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !tela.toque) {
     ev.preventDefault();
     enviar();
@@ -216,14 +216,15 @@ const liberar = () =>
 
     <div v-if="respondendo" class="-mb-1 flex items-center justify-between rounded-t-lg bg-fundo-1 px-3 py-2 pb-3 text-sm text-texto-fraco">
       <span>Respondendo a <strong class="text-texto">{{ respondendo.autor }}</strong></span>
-      <button type="button" class="text-lg hover:text-texto" title="Cancelar resposta (Esc)" @click="responder(null)">×</button>
+      <button type="button" class="text-lg hover:text-texto" title="Cancelar resposta (Esc)" @click="responder(null)"><span class="icon-[lucide--x]"></span></button>
     </div>
 
     <div v-if="pendentes.length" class="flex flex-wrap gap-2 pb-2">
       <div v-for="(f, i) in pendentes" :key="i" class="flex max-w-[260px] items-center gap-2 rounded-md bg-fundo-1 px-2.5 py-1.5 text-[13px]">
-        <span class="reticencias">📎 {{ f.name }}</span>
+        <span class="icon-[lucide--paperclip] flex-none"></span>
+        <span class="reticencias">{{ f.name }}</span>
         <small class="flex-none text-texto-fraco">{{ tamanhoLegivel(f.size) }}</small>
-        <button type="button" class="text-base text-texto-fraco hover:text-perigo" title="Remover" @click="remover(i)">×</button>
+        <button type="button" class="text-base text-texto-fraco hover:text-perigo" title="Remover" @click="remover(i)"><span class="icon-[lucide--x]"></span></button>
       </div>
     </div>
 
@@ -235,7 +236,7 @@ const liberar = () =>
         :disabled="!ativo"
         @click="seletor.click()"
       >
-        +
+        <span class="icon-[lucide--plus]"></span>
       </button>
       <input ref="seletor" type="file" multiple hidden @change="aoEscolher" />
       <textarea
@@ -261,7 +262,7 @@ const liberar = () =>
         @pointerdown.prevent
         @click="enviar"
       >
-        ➤
+        <span class="icon-[lucide--send-horizontal]"></span>
       </button>
     </div>
     <!-- Altura fixa: a linha não faz o campo pular quando alguém começa/para de digitar. -->

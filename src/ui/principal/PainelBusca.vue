@@ -28,7 +28,7 @@ onMounted(() => campo.value?.focus());
   >
     <div class="flex items-center gap-2 border-b border-fundo-0 p-2">
       <input ref="campo" v-model="termo" type="search" class="campo min-w-0 flex-1 py-1.5" placeholder="Buscar mensagens" maxlength="100" />
-      <button type="button" class="mini p-1" title="Fechar" @click="emit('fechar')">✕</button>
+      <button type="button" class="mini p-1" title="Fechar" @click="emit('fechar')"><span class="icon-[lucide--x]"></span></button>
     </div>
     <p class="ajuda px-3 pt-2">{{ aviso }}</p>
     <div class="overflow-y-auto p-1">

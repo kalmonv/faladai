@@ -9,10 +9,11 @@ const { app } = usarApp();
 
 const tela = computed(() => {
   const { estado, meuStatus } = props.g;
-  if (meuStatus === 'banido') return { titulo: '⛔ Você foi banido deste grupo', texto: 'Os membros não trocam mais mensagens com você.' };
+  if (meuStatus === 'banido') return { icone: 'icon-[lucide--ban]', titulo: 'Você foi banido deste grupo', texto: 'Os membros não trocam mais mensagens com você.' };
   if (meuStatus === 'pendente') {
     return {
-      titulo: '⏳ Pedido enviado',
+      icone: 'icon-[lucide--hourglass]',
+      titulo: 'Pedido enviado',
       texto: `Um admin de "${estado.nome}" precisa aceitar sua entrada. Quando aceitar, o histórico e os canais aparecem aqui — não precisa ficar com o app aberto.`,
     };
   }
@@ -28,7 +29,7 @@ const pedirDeNovo = () => agir(() => app.pedirEntrada(props.g.id));
 <template>
   <div class="flex flex-1 items-center justify-center overflow-y-auto p-6">
     <div class="max-w-[440px] text-center text-texto-fraco">
-      <h2 class="mb-2 text-lg font-semibold text-texto">{{ tela.titulo }}</h2>
+      <h2 class="mb-2 text-lg font-semibold text-texto"><span v-if="tela.icone" class="mr-1.5" :class="tela.icone"></span>{{ tela.titulo }}</h2>
       <p>{{ tela.texto }}</p>
       <div class="mt-4 flex justify-center gap-2">
         <button v-if="tela.pedir" type="button" class="btn btn-md" @click="pedirDeNovo">Pedir de novo</button>

@@ -26,6 +26,6 @@ const cor = { testando: 'text-texto-fraco', ok: 'text-sucesso', falha: 'text-err
     <span v-if="resultado" class="min-w-0 flex-1 text-xs sm:flex-none sm:whitespace-nowrap" :class="cor[resultado.estado]">{{ resultado.texto }}</span>
     <span v-else class="flex-1 sm:hidden" />
     <button type="button" class="btn btn-sec btn-xs" @click="rodar">Testar</button>
-    <button v-if="!padrao" type="button" class="btn btn-sec btn-xs" title="Remover" @click="emit('remover')">✕</button>
+    <button v-if="!padrao" type="button" class="btn btn-sec btn-xs" title="Remover" @click="emit('remover')"><span class="icon-[lucide--x]"></span></button>
   </div>
 </template>

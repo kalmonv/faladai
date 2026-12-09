@@ -102,11 +102,30 @@ describe('Sala: presença de voz', () => {
     expect(sala.presenca.get('p2').camera).toBe(false);
   });
 
-  it('mensagem de voz de peer sem "ola" é ignorada', async () => {
+  it('mensagem de voz de membro sem "ola" cria a presença e pede o "ola" dele', async () => {
     const { sala, enviados } = await novaSala();
+    const ana = await chaves();
+    const p = await conectar(sala, enviados, 'p9', ana);
+    enviados.length = 0;
+    await sala.tratar(p, msg({ t: 'voz', canal: 'sala', camera: true }));
+    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p9', autor: ana.pub, camera: true, tela: false, semMic: false, mudo: false, surdo: false }]);
+    expect(sala.presenca.get('p9').status).toBe('online');
+    expect(enviados.map((m) => [m.dados.t, m.dados.pedir])).toEqual([['ola', true]]);
+
+    // Com a presença criada, as próximas mensagens "voz" só atualizam (sem pedir de novo).
+    enviados.length = 0;
+    await sala.tratar(p, msg({ t: 'voz', canal: 'sala', mudo: true }));
+    expect(sala.presenca.get('p9')).toMatchObject({ voz: 'sala', camera: false, mudo: true });
+    expect(enviados).toEqual([]);
+  });
+
+  it('mensagem de voz de pendente continua ignorada', async () => {
+    const { sala, enviados } = await novaSala({ politica: () => ({ completo: false, banido: false, restringir: true }) });
     const p = await conectar(sala, enviados, 'p9', await chaves());
+    enviados.length = 0;
     await sala.tratar(p, msg({ t: 'voz', canal: 'sala', camera: true }));
     expect(sala.participantesVoz('sala')).toEqual([]);
+    expect(enviados).toEqual([]);
   });
 
   it('anunciarVoz guarda o próprio estado (zerado ao sair do canal)', async () => {
@@ -202,6 +221,33 @@ describe('Sala: política de acesso', () => {
     expect(sala.auth.get('p1').completo).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(enviados.map((m) => m.dados.t)).toEqual(['ola', 'resumo']);
+    expect(enviados[0].dados.pedir).toBe(true); // o "ola" dela de antes foi descartado: peço de novo
+  });
+
+  it('aceito com a conexão aberta aparece na voz (o "ola" descartado quando pendente é reenviado)', async () => {
+    // Cenário: eu (admin) estou na voz; a Bia conecta pendente, é aceita e entra na voz.
+    const bia = await chaves();
+    let aceita = false;
+    const { sala, enviados } = await novaSala({ politica: () => ({ completo: aceita, banido: false, restringir: !aceita }) });
+    sala.anunciarVoz('sala');
+    const p = await conectar(sala, enviados, 'p1', bia);
+
+    // O app dela, ainda pendente, troca tudo com todos e já manda o "ola" na conexão: aqui é descartado.
+    await sala.tratar(p, msg({ t: 'ola', voz: null }));
+    expect(sala.presenca.has('p1')).toBe(false);
+
+    aceita = true;
+    sala.reavaliar();
+    await new Promise((r) => setTimeout(r, 0)); // o resumo do reavaliar é assíncrono
+    // Do lado dela nada mudou (eu já era "completo" para ela): ela só responde porque o meu "ola" pede.
+    enviados.length = 0;
+    await sala.tratar(p, msg({ t: 'ola', voz: 'sala', status: 'online' })); // meu "ola" chegou lá; ela entra na voz
+    expect(sala.participantesVoz('sala')).toMatchObject([{ peerId: 'p1', autor: bia.pub }]);
+    expect(enviados).toEqual([]); // sem "pedir", não responde (não vira pingue-pongue)
+
+    // Ao receber "ola" com pedir, a outra ponta responde com o próprio "ola" (uma vez só).
+    await sala.tratar(p, msg({ t: 'ola', voz: 'sala', pedir: true }));
+    expect(enviados.map((m) => [m.dados.t, m.dados.voz, m.dados.pedir])).toEqual([['ola', 'sala', undefined]]);
   });
 });
 

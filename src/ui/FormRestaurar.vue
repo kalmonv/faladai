@@ -129,7 +129,7 @@ async function importar() {
 
     <!-- arquivo .faladai -->
     <div v-if="arq.arquivo" class="flex flex-col gap-2.5 rounded bg-fundo-1 p-3">
-      <p class="text-sm">📦 {{ arq.arquivo.name }} ({{ tamanhoLegivel(arq.arquivo.size) }})</p>
+      <p class="text-sm"><span class="icon-[lucide--package] mr-1"></span>{{ arq.arquivo.name }} ({{ tamanhoLegivel(arq.arquivo.size) }})</p>
 
       <template v-if="arq.fase === 'erro'">
         <p class="aviso aviso-erro">{{ arq.erro }}</p>

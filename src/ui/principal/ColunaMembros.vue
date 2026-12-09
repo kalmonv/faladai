@@ -36,9 +36,9 @@ const secoes = computed(() => {
     const n = nome(mb.pub);
     return [
       souDono && mb.cargo !== 'admin' &&
-        acao('🛡', 'Tornar admin', () => app.definirCargo(id, mb.pub, 'admin'), `Tornar ${n} admin? Admins aceitam, recusam e banem membros.`),
-      souDono && mb.cargo === 'admin' && acao('↓', 'Remover admin', () => app.definirCargo(id, mb.pub, 'membro')),
-      acao('⛔', 'Banir', () => banir(id, mb.pub), `Banir ${n}? A pessoa é desconectada e nada do que ela publicar depois vale.`),
+        acao('icon-[lucide--shield]', 'Tornar admin', () => app.definirCargo(id, mb.pub, 'admin'), `Tornar ${n} admin? Admins aceitam, recusam e banem membros.`),
+      souDono && mb.cargo === 'admin' && acao('icon-[lucide--shield-off]', 'Remover admin', () => app.definirCargo(id, mb.pub, 'membro')),
+      acao('icon-[lucide--user-x]', 'Banir', () => banir(id, mb.pub), `Banir ${n}? A pessoa é desconectada e nada do que ela publicar depois vale.`),
     ].filter(Boolean);
   };
 
@@ -54,9 +54,9 @@ const secoes = computed(() => {
         item(
           mb,
           [
-            acao('✓', 'Aceitar', () => app.aceitarMembro(id, mb.pub)),
-            acao('✕', 'Recusar (pode pedir de novo)', () => app.recusarMembro(id, mb.pub)),
-            acao('⛔', 'Banir', () => app.banirMembro(id, mb.pub), `Banir ${nome(mb.pub)}? Não poderá pedir para entrar de novo.`),
+            acao('icon-[lucide--check]', 'Aceitar', () => app.aceitarMembro(id, mb.pub)),
+            acao('icon-[lucide--x]', 'Recusar (pode pedir de novo)', () => app.recusarMembro(id, mb.pub)),
+            acao('icon-[lucide--user-x]', 'Banir', () => app.banirMembro(id, mb.pub), `Banir ${nome(mb.pub)}? Não poderá pedir para entrar de novo.`),
           ],
           'pedido',
         ),
@@ -70,7 +70,7 @@ const secoes = computed(() => {
     lista.push({
       titulo: `BANIDOS — ${grupos.banido.length}`,
       itens: grupos.banido.map((mb) =>
-        item(mb, podeModerar(est, app.eu, mb.pub) ? [acao('↺', 'Desbanir', () => app.desbanirMembro(id, mb.pub), pergunta)] : [], 'banido'),
+        item(mb, podeModerar(est, app.eu, mb.pub) ? [acao('icon-[lucide--rotate-ccw]', 'Desbanir', () => app.desbanirMembro(id, mb.pub), pergunta)] : [], 'banido'),
       ),
     });
   }
@@ -85,7 +85,7 @@ const chaveVoz = doApp(() => {
   return new Map(app.participantesVoz(v.grupo, v.canal).map((p) => [p.autor, p.chave]));
 });
 
-const selo = (mb) => (mb.pub === estado.value.dono ? ' 👑' : mb.cargo === 'admin' ? ' 🛡' : '');
+const selo = (mb) => (mb.pub === estado.value.dono ? ['icon-[lucide--crown]', 'Dono'] : mb.cargo === 'admin' ? ['icon-[lucide--shield]', 'Admin'] : null);
 
 async function mudarAprovacao(ev) {
   const c = ev.target;
@@ -114,13 +114,16 @@ async function mudarAprovacao(ev) {
             :status="it.tipo === 'online' ? app.statusDe(g.id, it.mb.pub) : null"
             tamanho="size-8 text-xs"
           />
-          <span class="reticencias flex-1">{{ nome(it.mb.pub) + selo(it.mb) }}</span>
+          <span class="reticencias flex-1">
+            {{ nome(it.mb.pub) }}
+            <span v-if="selo(it.mb)" :class="selo(it.mb)[0]" class="ml-0.5 text-xs text-alerta" :title="selo(it.mb)[1]"></span>
+          </span>
           <span
             v-if="it.mb.no"
             class="flex-none rounded bg-fundo-3 px-1 text-[10px] font-bold text-texto-fraco"
             title="Nó sempre ligado: um computador do grupo que guarda e repassa o histórico e os anexos quando ninguém mais está online"
           >
-            🖥 NÓ
+            <span class="icon-[lucide--server]"></span> NÓ
           </span>
           <span
             v-if="it.acoes.length"
@@ -135,7 +138,7 @@ async function mudarAprovacao(ev) {
               :title="a.titulo"
               @click="a.rodar()"
             >
-              {{ a.icone }}
+              <span :class="a.icone"></span>
             </button>
           </span>
         </div>

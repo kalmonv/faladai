@@ -1,7 +1,7 @@
 <script setup>
 // Coluna 3: cabeçalho do canal, palco de vídeo, mensagens (ou tela de espera) e o compositor.
-// Em telas estreitas, o cabeçalho tem os botões das gavetas (☰ canais, 👥 membros).
-// 🔍 busca no grupo e 📌 mensagens fixadas abrem painéis sob o cabeçalho.
+// Em telas estreitas, o cabeçalho tem os botões das gavetas (canais, membros).
+// Busca no grupo e mensagens fixadas abrem painéis sob o cabeçalho.
 import { computed, ref, watch } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { nav, paineis } from '../estado-ui.js';
@@ -36,7 +36,7 @@ function aoSoltar(ev) {
   <main class="relative flex min-w-0 flex-col bg-fundo-2" @drop="aoSoltar">
     <header class="flex min-h-[50px] flex-none items-center gap-1 border-b border-fundo-0 px-2 md:px-4">
       <button type="button" class="mini relative p-2 text-xl md:hidden" title="Grupos e canais" @click="paineis.esquerdo = true">
-        ☰
+        <span class="icon-[lucide--menu]"></span>
         <span v-if="voz" class="absolute top-1.5 right-1 size-2 rounded-full bg-sucesso" title="Voz conectada" />
       </button>
       <div class="min-w-0 flex-1 truncate py-3 font-bold">
@@ -46,9 +46,9 @@ function aoSoltar(ev) {
       <!-- No celular, o microfone fica à mão sem abrir a gaveta. -->
       <template v-if="voz">
         <button v-if="!voz.semMic" type="button" class="mini p-2 text-lg md:hidden" :title="voz.mudo ? 'Ativar microfone' : 'Silenciar microfone'" @click="app.voz.alternarMudo()">
-          {{ voz.mudo ? '🔇' : '🎤' }}
+          <span :class="voz.mudo ? 'icon-[lucide--mic-off]' : 'icon-[lucide--mic]'"></span>
         </button>
-        <button type="button" class="mini p-2 text-lg text-perigo md:hidden" title="Sair da voz" @click="app.voz.sair()">✆</button>
+        <button type="button" class="mini p-2 text-lg text-perigo md:hidden" title="Sair da voz" @click="app.voz.sair()"><span class="icon-[lucide--phone-off]"></span></button>
       </template>
       <template v-if="podeUsar">
         <button
@@ -59,14 +59,14 @@ function aoSoltar(ev) {
           title="Mensagens fixadas"
           @click="alternar('fixadas')"
         >
-          📌
+          <span class="icon-[lucide--pin]"></span>
         </button>
         <button type="button" class="mini p-2 text-lg" :class="painel === 'busca' && 'text-texto'" title="Buscar no grupo" @click="alternar('busca')">
-          🔍
+          <span class="icon-[lucide--search]"></span>
         </button>
       </template>
       <button v-if="temMembros" type="button" class="mini relative p-2 text-lg lg:hidden" title="Membros" @click="paineis.direito = true">
-        👥
+        <span class="icon-[lucide--users]"></span>
         <span
           v-if="pedidos"
           class="absolute top-0.5 right-0 grid min-w-4 place-items-center rounded-full bg-perigo px-1 text-[10px] leading-4 font-bold text-white"

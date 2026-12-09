@@ -30,7 +30,7 @@ function ir() {
       </div>
       <div class="line-clamp-3 text-sm break-words whitespace-pre-wrap">
         <TextoFormatado v-if="m.texto" :texto="m.texto" :nome-de="nome" :eu="app.eu" />
-        <span v-if="m.anexos.length" class="text-texto-fraco"> 📎 {{ m.anexos.map((a) => a.nome).join(', ') }}</span>
+        <span v-if="m.anexos.length" class="text-texto-fraco"> <span class="icon-[lucide--paperclip]"></span> {{ m.anexos.map((a) => a.nome).join(', ') }}</span>
       </div>
     </div>
     <slot />
