@@ -230,6 +230,9 @@ const botao = (ligado, alerta = false) => [
         <PainelSons v-if="menuSons" @adicionar="adicionarSom" />
       </div>
     </div>
-    <DialogoSom v-if="adicionandoSom" :grupo="adicionandoSom" @fechar="adicionandoSom = null" />
+    <!-- No <body>: a coluna de canais usa translate (gaveta), que prenderia o "fixed" do diálogo dentro dela. -->
+    <Teleport to="body">
+      <DialogoSom v-if="adicionandoSom" :grupo="adicionandoSom" @fechar="adicionandoSom = null" />
+    </Teleport>
   </div>
 </template>

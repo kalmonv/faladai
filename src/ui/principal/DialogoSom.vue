@@ -103,7 +103,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="fixed inset-0 z-40 grid place-items-center bg-black/65" @keydown.esc.stop="emit('fechar')">
+  <!-- Acima das gavetas e do chat (z-30/z-40), abaixo do seletor de emoji (z-50), que abre a partir daqui. -->
+  <div class="fixed inset-0 z-[45] grid place-items-center bg-black/65" @keydown.esc.stop="emit('fechar')">
     <form class="flex w-[min(440px,92vw)] flex-col gap-4 rounded-lg bg-fundo-2 p-6 shadow-2xl" @submit.prevent="salvar">
       <h2 class="text-xl font-semibold">Adicionar efeito sonoro</h2>
       <p class="ajuda">Até {{ MAX_SOM_MS / 1000 }} s. Sons mais longos são cortados nos primeiros {{ MAX_SOM_MS / 1000 }} s. O volume é igualado ao tocar.</p>
