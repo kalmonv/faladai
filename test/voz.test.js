@@ -94,8 +94,10 @@ class SalaFalsa extends EventTarget {
   }
   streams = [];
   sessoes = [];
-  enviarMidia(peerId, stream, meta) {
+  modosTela = [];
+  enviarMidia(peerId, stream, meta, o = {}) {
     this.enviados.push({ peerId, tipo: meta.tipo });
+    if (meta.tipo === 'tela') this.modosTela.push(o.modoTela);
     this.streams.push(stream);
     const sessao = { stop: vi.fn() };
     this.sessoes.push(sessao);
@@ -1137,5 +1139,67 @@ describe('Voz: avisos de entrada e saída', () => {
     expect(saida).not.toHaveBeenCalled();
     await voz.sair();
     expect(saida).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Voz: modos do compartilhamento de tela', () => {
+  let telaFalsa;
+  beforeEach(async () => {
+    getUserMedia.mockResolvedValue(streamFalso());
+    telaFalsa = streamFalso();
+    telaFalsa.track.contentHint = '';
+    telaFalsa.getVideoTracks = () => [telaFalsa.track];
+    navigator.mediaDevices.getDisplayMedia = vi.fn(async () => telaFalsa);
+    await voz.entrar('g', 'sala');
+  });
+
+  it('compartilha no modo escolhido: captura até 1080p no FPS do modo, com som, e salva a escolha', async () => {
+    await voz.compartilharTela('nitidez');
+    expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledWith({
+      video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 15, max: 15 } },
+      audio: true,
+    });
+    expect(telaFalsa.track.contentHint).toBe('detail');
+    expect(voz.modoTelaAtivo).toBe('nitidez');
+    expect(config.get('modoTela')).toBe('nitidez');
+
+    sala.mudarP1({ ver: ['tela'] });
+    expect(sala.modosTela).toEqual(['nitidez']);
+  });
+
+  it('sem modo, usa o último escolhido (fluidez por padrão)', async () => {
+    await voz.alternarTela();
+    expect(voz.modoTelaAtivo).toBe('fluidez');
+    expect(telaFalsa.track.contentHint).toBe('motion');
+    await voz.alternarTela(); // para
+    expect(voz.modoTelaAtivo).toBeNull();
+
+    config.valores.modoTela = 'fluidez60';
+    await voz.alternarTela();
+    expect(navigator.mediaDevices.getDisplayMedia.mock.calls.at(-1)[0].video.frameRate).toEqual({ ideal: 60, max: 60 });
+  });
+
+  it('trocar o modo compartilhando ajusta a captura e reenvia a tela a quem assiste', async () => {
+    await voz.compartilharTela('fluidez');
+    sala.mudarP1({ ver: ['tela'] });
+    const primeiro = sala.sessoes.at(-1);
+
+    await voz.compartilharTela('nitidez'); // já compartilhando: só troca o modo
+    expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledTimes(1);
+    expect(telaFalsa.track.applyConstraints).toHaveBeenCalledWith(expect.objectContaining({ frameRate: { ideal: 15, max: 15 } }));
+    expect(telaFalsa.track.contentHint).toBe('detail');
+    expect(primeiro.stop).toHaveBeenCalled();
+    expect(sala.modosTela).toEqual(['fluidez', 'nitidez']);
+  });
+
+  it('saiu da chamada enquanto escolhia a tela: descarta a captura', async () => {
+    let liberar;
+    navigator.mediaDevices.getDisplayMedia = vi.fn(() => new Promise((r) => (liberar = r)));
+    const p = voz.compartilharTela('fluidez');
+    await voz.sair();
+    liberar(telaFalsa);
+    await p;
+    expect(telaFalsa.track.stop).toHaveBeenCalled();
+    expect(voz.local.tela).toBeNull();
   });
 });

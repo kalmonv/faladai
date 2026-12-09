@@ -34,6 +34,7 @@
 import { criarCadeiaEfeito, efeitoValido, suportaEfeito } from './efeitos.js';
 import { ganhoNormalizado } from './sons.js';
 import { MAX_SOM_MS } from '../core/estado.js';
+import { restricoesTela, modoTelaValido, PERFIS_TELA } from '../net/video.js';
 
 // Efeitos sonoros (soundboard): cada um toca a própria cópia do arquivo, então quem ouve decide.
 // Os limites abaixo são conferidos aqui, por quem ouve: um app modificado não consegue impô-los aos outros.
@@ -106,7 +107,6 @@ function rmsDe(analisador, buf) {
 }
 
 const CAMERA = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
-const TELA = { frameRate: { ideal: 15, max: 30 } };
 
 /** Erros de microfone que permitem entrar só ouvindo (os demais impedem a entrada). */
 const ERROS_SEM_MIC = ['NotFoundError', 'NotAllowedError', 'NotReadableError', 'OverconstrainedError', 'SecurityError'];
@@ -181,6 +181,7 @@ export class Voz extends EventTarget {
     this.erroFiltro = null; // por que o motor escolhido não pôde ser usado (mensagem), se ligado e falhou
     this.microfone = null; // { bruto, filtro: {stream, destruir} | null, medido: MediaStream, efeito: cadeia | null }
     this.local = { audio: null, camera: null, tela: null }; // MediaStreams enviados (audio = já filtrado)
+    this.modoTelaAtivo = null; // modo da tela compartilhada agora (null = não compartilho)
     this.envios = new Map(); // `${peerId}|${tipo}` -> { sessao, stream }
     this.recebidos = new Map(); // `${peerId}|${tipo}` -> { peerId, tipo, stream, audio }
     this.flags = new Map(); // peerId -> { camera, tela } visto por último (para detectar desligamentos)
@@ -625,15 +626,59 @@ export class Voz extends EventTarget {
     this.mudou();
   }
 
-  async alternarTela() {
+  /** Modo do compartilhamento de tela escolhido por último ('nitidez' | 'fluidez' | 'fluidez60', ver net/video.js). */
+  get modoTela() {
+    return modoTelaValido(this.pref('modoTela'));
+  }
+
+  async alternarTela(modo) {
     if (!this.atual) return;
     if (this.local.tela) return this.pararLocal('tela');
+    return this.compartilharTela(modo);
+  }
+
+  /** Começa a compartilhar a tela no modo dado; se já compartilha, só troca o modo. */
+  async compartilharTela(modo = this.modoTela) {
+    if (!this.atual) return;
+    modo = modoTelaValido(modo);
+    if (this.local.tela) return this.definirModoTela(modo);
+    // getDisplayMedia antes de qualquer await: o navegador exige que venha logo do clique.
     // audio: true permite compartilhar o som da aba/tela (quando o navegador oferece).
-    this.local.tela = await navigator.mediaDevices.getDisplayMedia({ video: TELA, audio: true });
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: restricoesTela(modo), audio: true });
+    if (!this.atual || this.local.tela) {
+      for (const t of stream.getTracks()) t.stop(); // saiu da chamada (ou já compartilhou) enquanto escolhia
+      return;
+    }
+    this.local.tela = stream;
+    this.modoTelaAtivo = modo;
+    this.aplicarDicaTela();
     // O usuário pode parar pelo botão "Parar compartilhamento" do próprio navegador.
-    this.aoTerminar(this.local.tela, () => this.pararLocal('tela'));
+    this.aoTerminar(stream, () => this.pararLocal('tela'));
     this.anunciar();
     this.mudou();
+    await this.app.config.definir({ modoTela: modo });
+  }
+
+  /**
+   * Troca o modo (e o salva). Compartilhando, ajusta a captura e reenvia a tela a quem assiste:
+   * as cópias novas saem com o codec e os parâmetros do modo novo.
+   */
+  async definirModoTela(modo) {
+    modo = modoTelaValido(modo);
+    await this.app.config.definir({ modoTela: modo });
+    if (!this.local.tela || modo === this.modoTelaAtivo) return this.mudou();
+    this.modoTelaAtivo = modo;
+    const track = this.local.tela.getVideoTracks()[0];
+    await track?.applyConstraints?.(restricoesTela(modo)).catch((err) => console.warn('[voz] modo da tela', err));
+    this.aplicarDicaTela();
+    for (const [chave, e] of [...this.envios]) if (e.tipo === 'tela') this.pararEnvio(chave);
+    this.reconciliar();
+  }
+
+  /** contentHint na faixa original: as cópias enviadas a cada um herdam (e net/video.js reforça). */
+  aplicarDicaTela() {
+    const dica = PERFIS_TELA[this.modoTelaAtivo]?.contentHint;
+    for (const t of this.local.tela?.getVideoTracks() ?? []) if (dica && 'contentHint' in t) t.contentHint = dica;
   }
 
   pararLocal(tipo) {
@@ -649,6 +694,7 @@ export class Voz extends EventTarget {
   desligarLocal(tipo) {
     for (const t of this.local[tipo]?.getTracks() ?? []) t.stop();
     this.local[tipo] = null;
+    if (tipo === 'tela') this.modoTelaAtivo = null;
   }
 
   anunciar() {
@@ -676,7 +722,7 @@ export class Voz extends EventTarget {
         if (!this.local[tipo] || this.envios.has(chave) || !quer(p, tipo)) continue;
         // Um clone por peer: sessao.stop() encerra as tracks do stream que recebeu.
         const stream = this.local[tipo].clone();
-        const sessao = this.sala.enviarMidia(peerId, stream, { canal: this.atual.canal, tipo });
+        const sessao = this.sala.enviarMidia(peerId, stream, { canal: this.atual.canal, tipo }, { modoTela: this.modoTelaAtivo });
         if (sessao) this.envios.set(chave, { sessao, stream, tipo, peerId });
       }
     }

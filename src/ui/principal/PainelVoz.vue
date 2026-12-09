@@ -7,6 +7,7 @@ import { explicarErroMic } from '../util.js';
 import { nomeTecla } from '../teclasVoz.js';
 import { NOME_MOTOR } from '../../app/voz.js';
 import { EFEITOS, NOME_EFEITO } from '../../app/efeitos.js';
+import { MODOS_TELA, PERFIS_TELA } from '../../net/video.js';
 import PainelSons from './PainelSons.vue';
 import DialogoSom from './DialogoSom.vue';
 
@@ -16,15 +17,18 @@ const menuEfeito = ref(false);
 const raizEfeito = ref(null);
 const menuSons = ref(false);
 const raizSons = ref(null);
+const menuTela = ref(false);
+const raizTela = ref(null);
 const adicionandoSom = ref(null); // id do grupo enquanto o diálogo de cadastro está aberto
 const fora = (ev) => {
   if (menuEfeito.value && !raizEfeito.value?.contains(ev.target)) menuEfeito.value = false;
   if (menuSons.value && !raizSons.value?.contains(ev.target)) menuSons.value = false;
+  if (menuTela.value && !raizTela.value?.contains(ev.target)) menuTela.value = false;
 };
 const esc = (ev) => {
-  if (ev.key !== 'Escape' || !(menuEfeito.value || menuSons.value)) return;
+  if (ev.key !== 'Escape' || !(menuEfeito.value || menuSons.value || menuTela.value)) return;
   ev.stopPropagation();
-  menuEfeito.value = menuSons.value = false;
+  menuEfeito.value = menuSons.value = menuTela.value = false;
 };
 function adicionarSom() {
   menuSons.value = false;
@@ -92,6 +96,22 @@ const v = doApp(() => {
         : `Supressão de ruído avançada (IA/${motor}): ligada${trocou ? ` (${NOME_MOTOR[voz.motorRuido]} indisponível: ${voz.erroFiltro ?? 'erro'})` : ''}. Remove teclado, ventilador e barulho de fundo. Troque o motor nas configurações de voz. Clique para desligar.`,
   };
 });
+
+// Tela: o menu escolhe o modo (e começa a compartilhar); compartilhando, troca o modo ou para.
+const tela = doApp(() => ({
+  modo: app.voz.modoTelaAtivo ?? app.voz.modoTela,
+  modos: MODOS_TELA.map((id) => ({ id, ...PERFIS_TELA[id] })),
+}));
+
+function escolherModoTela(modo) {
+  menuTela.value = false;
+  usarMidia(() => app.voz.compartilharTela(modo), 'tela');
+}
+
+function pararTela() {
+  menuTela.value = false;
+  app.voz.pararLocal('tela');
+}
 
 async function usarMidia(fn, oque) {
   try {
@@ -169,14 +189,51 @@ const botao = (ligado, alerta = false) => [
       >
         <span class="icon-[lucide--video]"></span> Câmera
       </button>
-      <button
-        type="button"
-        :class="botao(v.tela)"
-        :title="v.tela ? 'Parar de compartilhar' : 'Compartilhar tela'"
-        @click="usarMidia(() => app.voz.alternarTela(), 'tela')"
-      >
-        <span class="icon-[lucide--monitor-up]"></span> Tela
-      </button>
+      <div ref="raizTela" class="relative flex flex-1">
+        <button
+          type="button"
+          :class="botao(v.tela)"
+          :title="v.tela ? `Compartilhando a tela (${PERFIS_TELA[tela.modo].nome}). Clique para trocar o modo ou parar.` : 'Compartilhar tela'"
+          aria-haspopup="menu"
+          :aria-expanded="menuTela"
+          @click="menuTela = !menuTela"
+        >
+          <span class="icon-[lucide--monitor-up]"></span> Tela
+        </button>
+        <div
+          v-if="menuTela"
+          class="absolute left-0 bottom-full z-20 mb-1 w-64 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-0 py-1 shadow-xl"
+          role="menu"
+          aria-label="Compartilhar tela"
+        >
+          <div class="px-3 pt-1 pb-1.5 text-[11px] font-bold text-texto-fraco">{{ v.tela ? 'TROCAR O MODO' : 'COMPARTILHAR TELA' }}</div>
+          <button
+            v-for="m in tela.modos"
+            :key="m.id"
+            type="button"
+            role="menuitemradio"
+            :aria-checked="m.id === tela.modo"
+            class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-fundo-3 toque:py-2.5"
+            @click="escolherModoTela(m.id)"
+          >
+            <span :class="m.icone" class="flex-none"></span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-sm">{{ m.nome }}</span>
+              <span class="block text-xs text-texto-fraco">{{ m.descricao }}</span>
+            </span>
+            <span v-if="m.id === tela.modo" class="icon-[lucide--check] flex-none text-xs"></span>
+          </button>
+          <button
+            v-if="v.tela"
+            type="button"
+            role="menuitem"
+            class="mt-1 flex w-full items-center gap-2 border-t border-fundo-3 px-3 py-1.5 text-left text-sm text-perigo hover:bg-fundo-3 toque:py-2.5"
+            @click="pararTela"
+          >
+            <span class="icon-[lucide--monitor-off] flex-none"></span> Parar de compartilhar
+          </button>
+        </div>
+      </div>
       <button type="button" :class="botao(v.supressao, v.falhou)" :title="v.tituloSupressao" @click="alternarSupressao">
         <span :class="v.falhou ? 'icon-[lucide--triangle-alert]' : 'icon-[lucide--audio-lines]'"></span> Ruído
       </button>

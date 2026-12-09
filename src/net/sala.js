@@ -28,6 +28,7 @@
 
 import Peerlink from 'peerlink';
 import { instalarOpus, ajustarEnvioAudio } from './opus.js';
+import { ajustarEnvioTela } from './video.js';
 import { faltantes, resumo, emLotes } from '../core/sync.js';
 import { aleatorio, utf8 } from '../core/bytes.js';
 import { verificar } from '../core/identidade.js';
@@ -508,11 +509,13 @@ export class Sala extends EventTarget {
       }));
   }
 
-  enviarMidia(peerId, stream, meta) {
+  /** @param {{ modoTela?: string }} [o] modo do compartilhamento de tela (ver net/video.js) */
+  enviarMidia(peerId, stream, meta, { modoTela } = {}) {
     const peer = this.pl?.peers.get(peerId);
     if (!peer) return null;
     const sessao = this.pl.sendMedia(peer, stream, meta);
     ajustarEnvioAudio(peer.peer?._pc, stream, meta?.tipo);
+    if (meta?.tipo === 'tela') ajustarEnvioTela(peer.peer?._pc, stream, modoTela);
     return sessao;
   }
 

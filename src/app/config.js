@@ -17,6 +17,7 @@ export function padroes() {
     microfoneId: null, // deviceId (null = padrão do sistema)
     altoFalanteId: null,
     cameraId: null,
+    modoTela: 'fluidez', // compartilhamento de tela: 'nitidez' | 'fluidez' | 'fluidez60' (net/video.js)
     modoMic: 'voz', // 'voz' (detecção de voz) | 'ptt' (apertar para falar)
     teclaPtt: 'KeyV', // KeyboardEvent.code
     limiarMic: null, // sensibilidade: null = automática (sempre transmite); número = limiar em dB
