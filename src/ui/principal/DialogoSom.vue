@@ -1,34 +1,40 @@
 <script setup>
-// Cadastro de um efeito sonoro: arquivo ou gravação do microfone (até 5 s), nome, emoji e prévia.
+// Cadastro de um efeito sonoro: arquivo ou gravação do microfone, escolha do trecho (até 5 s) na forma de
+// onda, prévia do trecho, nome e emoji.
 import { onBeforeUnmount, ref } from 'vue';
 import { usarApp } from '../contexto.js';
 import { abrirSeletorEmoji } from '../estado-ui.js';
 import { explicarErroMic } from '../util.js';
-import { prepararSom, gravarSom } from '../../app/sons.js';
+import { lerSom, recortarSom, trechoInicial, gravarSom } from '../../app/sons.js';
 import { MAX_SOM_MS } from '../../core/estado.js';
+import RecorteSom from './RecorteSom.vue';
 
 const props = defineProps({ grupo: { type: String, required: true } });
 const emit = defineEmits(['fechar']);
 const { app } = usarApp();
 
-const preparado = ref(null); // { blob, mime, duracao, cortado }
+const audio = ref(null); // { blob, buffer, duracao (s), picos }
+const trecho = ref({ inicio: 0, fim: 0 });
 const nome = ref('');
 const emoji = ref('');
 const erro = ref('');
 const ocupado = ref(false);
 const gravando = ref(null); // controle de gravarSom()
 const segundos = ref(0);
+const cursor = ref(null); // posição da prévia tocando (s)
 let relogio = null;
-let previa = null; // Audio da prévia
+let previa = null; // { ctx, fonte, quadro }
 
 async function usar(blob, nomeSugerido) {
+  pararPrevia();
   erro.value = '';
   ocupado.value = true;
   try {
-    preparado.value = await prepararSom(blob);
+    audio.value = await lerSom(blob);
+    trecho.value = trechoInicial(audio.value.duracao);
     if (!nome.value && nomeSugerido) nome.value = nomeSugerido.slice(0, 32);
   } catch (err) {
-    preparado.value = null;
+    audio.value = null;
     erro.value = err.message;
   } finally {
     ocupado.value = false;
@@ -43,6 +49,7 @@ function escolherArquivo(ev) {
 
 async function alternarGravacao() {
   if (gravando.value) return pararGravacao();
+  pararPrevia();
   erro.value = '';
   try {
     gravando.value = await gravarSom({ deviceId: app.config.get('microfoneId') });
@@ -68,13 +75,43 @@ function terminarGravacao(blob) {
   if (blob?.size) usar(blob, 'Gravação');
 }
 
-function ouvir() {
-  previa?.pause();
-  if (!preparado.value) return;
-  const url = URL.createObjectURL(preparado.value.blob);
-  previa = new Audio(url);
-  previa.onended = () => URL.revokeObjectURL(url);
-  previa.play().catch(() => {});
+/** Toca só o trecho escolhido, com um cursor andando na faixa. */
+function alternarPrevia() {
+  if (previa) return pararPrevia();
+  if (!audio.value) return;
+  const ctx = new AudioContext();
+  const fonte = ctx.createBufferSource();
+  fonte.buffer = audio.value.buffer;
+  fonte.connect(ctx.destination);
+  const { inicio, fim } = trecho.value;
+  fonte.start(0, inicio, fim - inicio);
+  const t0 = ctx.currentTime;
+  previa = { ctx, fonte, quadro: 0 };
+  const andar = () => {
+    if (!previa) return;
+    cursor.value = Math.min(fim, inicio + (ctx.currentTime - t0));
+    previa.quadro = requestAnimationFrame(andar);
+  };
+  andar();
+  fonte.onended = () => previa?.fonte === fonte && pararPrevia();
+}
+
+function pararPrevia() {
+  if (!previa) return;
+  const { ctx, fonte, quadro } = previa;
+  previa = null;
+  cancelAnimationFrame(quadro);
+  try {
+    fonte.stop();
+  } catch {}
+  ctx.close().catch(() => {});
+  cursor.value = null;
+}
+
+// Mexeu no trecho durante a prévia: para, para não tocar o trecho antigo.
+function mudarTrecho(novo) {
+  pararPrevia();
+  trecho.value = novo;
 }
 
 function escolherEmoji(ev) {
@@ -82,11 +119,13 @@ function escolherEmoji(ev) {
 }
 
 async function salvar() {
-  if (!preparado.value || ocupado.value) return;
+  if (!audio.value || ocupado.value) return;
+  pararPrevia();
   erro.value = '';
   ocupado.value = true;
   try {
-    await app.adicionarSom(props.grupo, preparado.value, { nome: nome.value, emoji: emoji.value || null });
+    const som = await recortarSom(audio.value, trecho.value);
+    await app.adicionarSom(props.grupo, som, { nome: nome.value, emoji: emoji.value || null });
     emit('fechar');
   } catch (err) {
     erro.value = err.message;
@@ -98,7 +137,7 @@ async function salvar() {
 onBeforeUnmount(() => {
   clearInterval(relogio);
   gravando.value?.cancelar();
-  previa?.pause();
+  pararPrevia();
 });
 </script>
 
@@ -107,7 +146,7 @@ onBeforeUnmount(() => {
   <div class="fixed inset-0 z-[45] grid place-items-center bg-black/65" @keydown.esc.stop="emit('fechar')">
     <form class="flex w-[min(440px,92vw)] flex-col gap-4 rounded-lg bg-fundo-2 p-6 shadow-2xl" @submit.prevent="salvar">
       <h2 class="text-xl font-semibold">Adicionar efeito sonoro</h2>
-      <p class="ajuda">Até {{ MAX_SOM_MS / 1000 }} s. Sons mais longos são cortados nos primeiros {{ MAX_SOM_MS / 1000 }} s. O volume é igualado ao tocar.</p>
+      <p class="ajuda">Escolha um arquivo ou grave, e depois o trecho de até {{ MAX_SOM_MS / 1000 }} s. O volume é igualado ao tocar.</p>
 
       <div class="flex gap-2">
         <label class="btn btn-sec btn-md flex-1 cursor-pointer" :class="gravando && 'pointer-events-none opacity-40'">
@@ -120,12 +159,17 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div v-if="ocupado && !preparado" class="ajuda">Lendo o áudio…</div>
-      <div v-if="preparado" class="flex items-center gap-2 rounded bg-fundo-1 px-3 py-2 text-sm">
-        <button type="button" class="btn btn-xs" title="Ouvir" @click="ouvir"><span class="icon-[lucide--play]"></span></button>
-        <span class="flex-1">{{ (preparado.duracao / 1000).toFixed(1) }} s · {{ Math.ceil(preparado.blob.size / 1024) }} KB</span>
-        <span v-if="preparado.cortado" class="text-xs text-alerta">cortado em {{ MAX_SOM_MS / 1000 }} s</span>
-      </div>
+      <div v-if="ocupado && !audio" class="ajuda">Lendo o áudio…</div>
+      <template v-if="audio">
+        <RecorteSom :picos="audio.picos" :duracao="audio.duracao" :model-value="trecho" :cursor="cursor" @update:model-value="mudarTrecho" />
+        <div class="flex items-center gap-2 text-sm">
+          <button type="button" class="btn btn-sec" @click="alternarPrevia">
+            <span :class="cursor != null ? 'icon-[lucide--square]' : 'icon-[lucide--play]'"></span>
+            {{ cursor != null ? 'Parar' : 'Ouvir trecho' }}
+          </button>
+          <span class="ajuda">Áudio de {{ audio.duracao.toFixed(1) }} s. Arraste as alças ou o trecho.</span>
+        </div>
+      </template>
 
       <div class="flex gap-2">
         <button type="button" class="campo w-12 flex-none text-center text-lg" title="Escolher emoji" @click="escolherEmoji">
@@ -139,7 +183,7 @@ onBeforeUnmount(() => {
 
       <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-md bg-transparent text-texto" @click="emit('fechar')">Cancelar</button>
-        <button class="btn btn-md" :disabled="!preparado || !nome.trim() || ocupado || !!gravando">Adicionar</button>
+        <button class="btn btn-md" :disabled="!audio || !nome.trim() || ocupado || !!gravando">Adicionar</button>
       </div>
     </form>
   </div>

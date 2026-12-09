@@ -67,8 +67,10 @@ Botão **Sons** no painel de voz: grade com os sons do grupo, "Adicionar som" (a
 e volume dos sons. Código: `src/app/sons.js` (preparo e gravação), `src/app/voz.js` (reprodução) e `src/app/app.js`.
 
 - **Cadastro**: qualquer membro. O arquivo vai como anexo (pelo hash) e o log guarda `som.add` com nome, emoji,
-  formato, tamanho e duração. Até 50 sons por grupo, 5 s e 300 KB cada. Arquivo maior que isso, mais longo ou de
-  outro formato vira um WAV mono 22 kHz com os primeiros 5 s. Quem cadastrou ou um admin apaga (`som.remover`).
+  formato, tamanho e duração. Até 50 sons por grupo, 5 s e 300 KB cada. Ao cadastrar, a pessoa escolhe o trecho
+  (até 5 s) arrastando alças sobre a forma de onda e ouve só o trecho antes de salvar. Se o trecho for o arquivo
+  inteiro e couber nos limites, o original é guardado; senão, vira um WAV mono 22 kHz só com o trecho (com
+  entrada e saída suaves de 5 ms para não estalar). Quem cadastrou ou um admin apaga (`som.remover`).
 - **Tocar**: quem clica toca na hora e manda `{ t: 'som', canal, hash }` só para quem está no canal (fora do log).
   Cada um toca a própria cópia do arquivo: qualidade total, sem passar pelo Opus nem pelo apertar para falar.
   Os sons do grupo são baixados ao entrar no canal; um som que demorar mais de 1 s para ficar pronto não toca.

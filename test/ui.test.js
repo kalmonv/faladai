@@ -196,3 +196,15 @@ describe('interface: efeitos sonoros (fumaça)', () => {
     app.voz.atual = null;
   });
 });
+
+describe('interface: recorte de som (fumaça)', () => {
+  it('faixa com forma de onda, alças e tamanho do trecho', async () => {
+    const comp = (await import('../src/ui/principal/RecorteSom.vue')).default;
+    const vue = createSSRApp(comp, { picos: [0.2, 0.8, 0.5], duracao: 12, modelValue: { inicio: 1, fim: 4.5 }, cursor: 2 });
+    const avisos = [];
+    vue.config.warnHandler = (msg) => avisos.push(msg);
+    const html = await renderToString(vue);
+    expect(avisos).toEqual([]);
+    for (const t of ['Início do trecho', 'Fim do trecho', 'trecho de 3.5 s', '1.0 s', '4.5 s']) expect(html).toContain(t);
+  });
+});

@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { construirEstado, MAX_SONS, MAX_SOM_BYTES } from '../src/core/estado.js';
 import { formatar as hlc } from '../src/core/relogio.js';
-import { ganhoNormalizado, codificarWav, GANHO_MAX } from '../src/app/sons.js';
+import { ganhoNormalizado, codificarWav, GANHO_MAX, picos, ajustarTrecho, trechoInicial } from '../src/app/sons.js';
 
 const DONO = 'D'.repeat(43);
 const ANA = 'A'.repeat(43);
@@ -100,5 +100,33 @@ describe('codificarWav', () => {
     expect(v.getUint32(24, true)).toBe(22050);
     expect(v.getUint32(40, true)).toBe(8);
     expect([0, 1, 2, 3].map((i) => v.getInt16(44 + i * 2, true))).toEqual([0, 32767, -32768, 32767]);
+  });
+});
+
+describe('recorte do som', () => {
+  it('picos: o maior valor absoluto de cada pedaço, entre todos os canais', () => {
+    const esq = new Float32Array([0.1, -0.5, 0.2, 0.0]);
+    const dir = new Float32Array([0.0, 0.1, -0.9, 0.3]);
+    expect(picos([esq, dir], 2).map((v) => Number(v.toFixed(2)))).toEqual([0.5, 0.9]);
+    expect(picos([new Float32Array(0)], 3)).toEqual([0, 0, 0]);
+  });
+
+  it('trecho inicial: os primeiros 5 s, ou o áudio todo se for menor', () => {
+    expect(trechoInicial(12)).toEqual({ inicio: 0, fim: 5 });
+    expect(trechoInicial(2.5)).toEqual({ inicio: 0, fim: 2.5 });
+  });
+
+  it('alças: ficam dentro do áudio, com no máximo 5 s e no mínimo 0,1 s', () => {
+    const t = { inicio: 2, fim: 6 };
+    expect(ajustarTrecho({ ...t, fim: 20 }, 10, 'fim')).toEqual({ inicio: 2, fim: 7 }); // 5 s a partir do início
+    expect(ajustarTrecho({ ...t, inicio: -3 }, 10, 'inicio')).toEqual({ inicio: 1, fim: 6 }); // 5 s antes do fim
+    expect(ajustarTrecho({ ...t, inicio: 6 }, 10, 'inicio').inicio).toBeCloseTo(5.9);
+    expect(ajustarTrecho({ ...t, fim: 1 }, 10, 'fim').fim).toBeCloseTo(2.1);
+    expect(ajustarTrecho({ inicio: 0, fim: 9 }, 3, 'fim')).toEqual({ inicio: 0, fim: 3 }); // não passa do fim do áudio
+  });
+
+  it('mover: mantém o tamanho e não sai do áudio', () => {
+    expect(ajustarTrecho({ inicio: 8, fim: 12 }, 10, 'mover')).toEqual({ inicio: 6, fim: 10 });
+    expect(ajustarTrecho({ inicio: -2, fim: 1 }, 10, 'mover')).toEqual({ inicio: 0, fim: 3 });
   });
 });

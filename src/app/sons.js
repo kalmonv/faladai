@@ -5,9 +5,10 @@
 //   - tocar = avisar a sala ({ t: 'som', canal, hash }); cada participante toca a própria cópia do arquivo,
 //     com qualidade total, no volume que escolheu, e pode silenciar os sons de alguém só para si.
 //
-// O arquivo original é guardado como está quando cabe nos limites (até 5 s e 300 KB, num formato de áudio
-// comum). Se passar de 5 s, for grande demais ou de outro formato, vira um WAV mono de 22 kHz com os
-// primeiros 5 s (~220 KB). O volume é normalizado por quem OUVE, ao decodificar (ganhoNormalizado):
+// Ao cadastrar, a pessoa escolhe o trecho (até 5 s) numa forma de onda (lerSom, ajustarTrecho, recortarSom).
+// O arquivo original é guardado como está quando o trecho é o áudio inteiro e ele cabe nos limites (até 5 s e
+// 300 KB, num formato comum); senão, vira um WAV mono de 22 kHz só com o trecho (~220 KB para 5 s).
+// O volume é normalizado por quem OUVE, ao decodificar (ganhoNormalizado):
 // assim ninguém consegue impor um som estourado mudando um número no log.
 
 import { MAX_SOM_BYTES, MAX_SOM_MS, MIMES_SOM } from '../core/estado.js';
@@ -78,32 +79,105 @@ export async function decodificar(blob) {
   }
 }
 
-/** Os primeiros `ms` do áudio, em mono a `taxa` Hz. */
-async function recortarMono(buffer, ms, taxa) {
-  const n = Math.max(1, Math.ceil((Math.min(buffer.duration * 1000, ms) / 1000) * taxa));
+// ---------- recorte ----------
+
+export const MAX_ARQUIVO_ORIGEM = 30 * 1024 * 1024; // arquivo escolhido para recortar (decodificado inteiro na memória)
+export const MIN_TRECHO_S = 0.1;
+const MAX_TRECHO_S = MAX_SOM_MS / 1000;
+const RAMPA_S = 0.005; // entrada/saída suave nas pontas do recorte: evita estalo
+
+/**
+ * Altura (0..1) de `n` barras da forma de onda: o pico de cada pedaço do áudio.
+ * `canais` = Float32Array de cada canal.
+ */
+export function picos(canais, n) {
+  const total = canais[0]?.length ?? 0;
+  const out = new Array(n).fill(0);
+  if (!total) return out;
+  for (let b = 0; b < n; b++) {
+    const de = Math.floor((b * total) / n);
+    const ate = Math.max(de + 1, Math.floor(((b + 1) * total) / n));
+    let m = 0;
+    for (const c of canais) {
+      for (let i = de; i < ate && i < total; i++) {
+        const a = c[i] < 0 ? -c[i] : c[i];
+        if (a > m) m = a;
+      }
+    }
+    out[b] = Math.min(1, m);
+  }
+  return out;
+}
+
+/**
+ * Ajusta o trecho escolhido (em segundos) depois de mover uma alça ou o trecho inteiro:
+ * fica dentro do áudio, com no mínimo MIN_TRECHO_S e no máximo 5 s.
+ * `parte` = 'inicio' | 'fim' (só aquela alça se move) | 'mover' (o trecho inteiro, mantendo o tamanho).
+ */
+export function ajustarTrecho({ inicio, fim }, duracao, parte) {
+  const max = Math.min(MAX_TRECHO_S, duracao);
+  const min = Math.min(MIN_TRECHO_S, duracao);
+  const limitar = (v, a, b) => Math.min(b, Math.max(a, v));
+  if (parte === 'mover') {
+    const tamanho = limitar(fim - inicio, min, max);
+    const de = limitar(inicio, 0, duracao - tamanho);
+    return { inicio: de, fim: de + tamanho };
+  }
+  if (parte === 'inicio') {
+    const de = limitar(inicio, Math.max(0, fim - max), fim - min);
+    return { inicio: de, fim };
+  }
+  const ate = limitar(fim, inicio + min, Math.min(duracao, inicio + max));
+  return { inicio, fim: ate };
+}
+
+/** Trecho inicial sugerido: os primeiros 5 s (ou o áudio todo, se for menor). */
+export const trechoInicial = (duracao) => ({ inicio: 0, fim: Math.min(duracao, MAX_TRECHO_S) });
+
+/**
+ * Lê um arquivo (ou gravação) para escolher o trecho.
+ * @returns {Promise<{ blob: Blob, buffer: AudioBuffer, duracao: number, picos: number[] }>} duracao em s
+ */
+export async function lerSom(blob, barras = 120) {
+  if (blob.size > MAX_ARQUIVO_ORIGEM) throw new Error(`Arquivo grande demais (máximo ${MAX_ARQUIVO_ORIGEM / 1024 / 1024} MB)`);
+  const buffer = await decodificar(blob);
+  if (!buffer.duration || buffer.duration < 0.01) throw new Error('O áudio está vazio');
+  const canais = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  return { blob, buffer, duracao: buffer.duration, picos: picos(canais, barras) };
+}
+
+/** O trecho [inicio, fim] (s) do áudio, em mono a `taxa` Hz, com rampas curtas nas pontas. */
+async function recortarMono(buffer, inicio, fim, taxa) {
+  const n = Math.max(1, Math.ceil((fim - inicio) * taxa));
   const ctx = new OfflineAudioContext(1, n, taxa);
   const fonte = ctx.createBufferSource();
   fonte.buffer = buffer;
   fonte.connect(ctx.destination);
-  fonte.start();
-  return (await ctx.startRendering()).getChannelData(0);
+  fonte.start(0, inicio, fim - inicio);
+  const amostras = (await ctx.startRendering()).getChannelData(0);
+  const rampa = Math.min(Math.floor(RAMPA_S * taxa), Math.floor(n / 2));
+  for (let i = 0; i < rampa; i++) {
+    amostras[i] *= i / rampa;
+    amostras[n - 1 - i] *= i / rampa;
+  }
+  return amostras;
 }
 
 /**
- * Prepara um arquivo para virar som do grupo.
- * @returns {Promise<{ blob: Blob, mime: string, duracao: number, cortado: boolean }>} duracao em ms
+ * Gera o som final a partir do trecho escolhido. O arquivo original é mantido quando o trecho é o áudio
+ * inteiro e ele já cabe nos limites; senão, vira um WAV mono de 22 kHz só com o trecho.
+ * @returns {Promise<{ blob: Blob, mime: string, duracao: number }>} duracao em ms
  */
-export async function prepararSom(arquivo) {
-  const buffer = await decodificar(arquivo);
-  const ms = Math.round(buffer.duration * 1000);
-  if (!ms) throw new Error('O áudio está vazio');
-  const mime = (arquivo.type || '').split(';')[0];
-  if (ms <= MAX_SOM_MS && arquivo.size <= MAX_SOM_BYTES && MIMES_SOM.includes(mime)) {
-    return { blob: arquivo, mime, duracao: ms, cortado: false };
+export async function recortarSom({ blob, buffer, duracao }, { inicio, fim }) {
+  ({ inicio, fim } = ajustarTrecho({ inicio, fim }, duracao, 'fim'));
+  const mime = (blob.type || '').split(';')[0];
+  const inteiro = inicio <= 0.001 && fim >= duracao - 0.001;
+  const ms = Math.round((fim - inicio) * 1000);
+  if (inteiro && ms <= MAX_SOM_MS && blob.size <= MAX_SOM_BYTES && MIMES_SOM.includes(mime)) {
+    return { blob, mime, duracao: Math.max(1, ms) };
   }
-  const amostras = await recortarMono(buffer, MAX_SOM_MS, TAXA_WAV);
-  const blob = new Blob([codificarWav(amostras, TAXA_WAV)], { type: 'audio/wav' });
-  return { blob, mime: 'audio/wav', duracao: Math.min(ms, MAX_SOM_MS), cortado: ms > MAX_SOM_MS };
+  const amostras = await recortarMono(buffer, inicio, fim, TAXA_WAV);
+  return { blob: new Blob([codificarWav(amostras, TAXA_WAV)], { type: 'audio/wav' }), mime: 'audio/wav', duracao: Math.min(MAX_SOM_MS, Math.max(1, ms)) };
 }
 
 /**
