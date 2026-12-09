@@ -25,14 +25,17 @@ A (quer falar com B)                          B
 gera id da DM + segredo aleatório
 entra em faladai:caixa:<hash(chave de B)> ──► prova de identidade (igual à Sala)
                                               filtro "quem pode me chamar" (configuração)
-envia { t: 'dm-pedido', id, secret, ... } ──► guarda o pedido (local, fora de log)
-desconecta                                    mostra em "Pedidos": Aceitar / Recusar
+envia { t: 'dm-pedido', id, secret,      ──► guarda o pedido (local, fora de log)
+        entradas } (com a 1ª mensagem)        mostra em "Pedidos": prévia + Aceitar / Recusar
+desconecta
                                               Aceitar → salva a DM em db.grupos e abre a sala
 ambos em faladai:<id da DM> ◄──────────────── sincronização normal do log
 ```
 
 - O segredo da DM é **aleatório** e vai dentro da conexão já autenticada da caixa de entrada (DTLS + prova
   Ed25519). Não há derivação X25519 a partir das chaves Ed25519, que o WebCrypto não oferece.
+- **Todo pedido passa por Aceitar / Recusar**, inclusive de quem está num grupo em comum.
+- **O pedido leva a primeira mensagem** (ver [Primeira mensagem](#primeira-mensagem)).
 - Se B estiver offline, o pedido fica numa **fila local de A**, que tenta de novo periodicamente. A interface
   mostra "aguardando B ficar online".
 
@@ -56,7 +59,7 @@ ambos em faladai:<id da DM> ◄──────────────── 
 - Sala de caixa de entrada `faladai:caixa:<hash da chave>`, com o segredo derivado da chave. Quem conhece o ID
   consegue bater, e a prova de identidade diz quem bateu.
 - Mensagens novas, todas efêmeras e fora do log:
-  - na caixa de entrada: `{ t: 'dm-pedido', id, secret }` e a resposta `{ t: 'dm-recusado', id }`;
+  - na caixa de entrada: `{ t: 'dm-pedido', id, secret, entradas }` e a resposta `{ t: 'dm-recusado', id }`;
   - na sala da DM: `{ t: 'chamar' }`, `{ t: 'chamar-recusar' }` e `{ t: 'chamar-cancelar' }`.
 - Limites contra spam: tamanho máximo do pedido, pedidos pendentes por chave e total de pedidos pendentes.
 
@@ -64,7 +67,7 @@ ambos em faladai:<id da DM> ◄──────────────── 
 
 - `app.pedirDm(chave)`: cria ou reaproveita a DM com aquela chave e põe o pedido na fila de envio.
 - `app.aceitarDm(id)` e `app.recusarDm(id)`.
-- Abre a caixa de entrada ao iniciar, a menos que a configuração seja "Ninguém".
+- Abre a caixa de entrada ao iniciar, a menos que o nível de privacidade seja **Alto**.
 - Chamada: `ligar(dm)` entra em `voz.entrar(dm, 'voz')` e manda `chamar`. Se ninguém atender em ~30 s, sai e
   registra a chamada como perdida.
 
@@ -79,10 +82,12 @@ ambos em faladai:<id da DM> ◄──────────────── 
 
 - Seção **Mensagens diretas** na coluna de grupos (`icon-[lucide--message-circle]`), com nome e avatar do outro
   membro.
-- Subseção **Pedidos**: apelido (se houver), chave curta, grupos em comum, **Aceitar** e **Recusar**.
+- Subseção **Pedidos**: apelido (se houver), chave curta, grupos em comum, prévia da primeira mensagem,
+  **Aceitar** e **Recusar**. Pedido novo gera aviso (notificação e contador).
 - Ação **Mensagem direta** no cartão do membro, na coluna de membros e no nome da mensagem.
 - Configurações → Perfil: **Meu ID** (copiar chave e link `#dm=<chave>`).
-- Configuração **Receber mensagens diretas de**: Todos / Só quem está em grupos comigo / Ninguém.
+- Configuração **Mensagens diretas** com três níveis: Normal / Médio / Alto (ver
+  [Níveis de privacidade](#níveis-de-privacidade)).
 - Na DM, o canal de voz **não aparece**: só o botão **Ligar** (`icon-[lucide--phone]`) no cabeçalho.
 - Tela de chamada recebida (Atender / Recusar) com toque (`src/app/sons.js`).
 - `chamada.registro` aparece no histórico como linha de sistema (ex.: "Chamada perdida", "Chamada · 4 min").
@@ -112,11 +117,36 @@ Se B já tiver desconectado, o aviso fica numa fila local de A até os dois esta
 voltar a bater na caixa de A (reenvio da fila de B), A responde com o aviso. O bloqueio pode ser desfeito em
 Configurações.
 
-## Filtro de desconhecidos
+## Primeira mensagem
 
-"Conhecido" é um membro aceito de algum dos meus grupos ou alguém com quem já tenho DM. O filtro roda logo após a
-prova de identidade na caixa de entrada: quem não passa é desconectado antes de enviar qualquer coisa. Com
-**Ninguém**, a caixa de entrada nem é aberta.
+O pedido já leva a primeira mensagem, para quem recebe saber quem é e do que se trata antes de aceitar.
+
+- Quem pede monta e **assina** as entradas iniciais da DM: `grupo.criar` (`tipo: 'dm'`), os `canal.criar` e um
+  `msg.criar` com o texto. Elas vão no campo `entradas` do `dm-pedido`.
+- Quem recebe confere as assinaturas e mostra a prévia em **Pedidos**. Nada entra em `db.entradas` antes de
+  aceitar.
+- **Aceitar:** as entradas são gravadas como o começo do log da DM, e a mensagem aparece no histórico como a
+  primeira da conversa.
+- **Recusar:** as entradas são descartadas.
+- Limites: só texto (sem anexos) e tamanho máximo menor que o de uma mensagem comum.
+
+## Níveis de privacidade
+
+Configuração **Mensagens diretas**, com três níveis:
+
+| Nível | Quem pode pedir DM | Caixa de entrada |
+|---|---|---|
+| **Normal** (padrão) | Todos. O pedido aparece com aviso. | Aberta |
+| **Médio** | Só conhecidos dos grupos | Aberta, com filtro |
+| **Alto** | Ninguém | Fechada |
+
+- "Conhecido" é um membro aceito de algum dos meus grupos ou alguém com quem já tenho DM.
+- O filtro roda logo após a prova de identidade na caixa de entrada: quem não passa é desconectado antes de enviar
+  qualquer coisa.
+- Em todos os níveis, quem passa pelo filtro **ainda precisa ser aceito** (Aceitar / Recusar), e chaves
+  bloqueadas são sempre descartadas.
+- O nível não afeta DMs já aceitas: elas continuam funcionando.
+- No nível **Alto**, a caixa de entrada nem é aberta. Você ainda pode **enviar** pedidos para outras pessoas.
 
 ## Chamadas
 
@@ -141,8 +171,8 @@ abertas só as DMs recentes e "acordar" as outras por uma mensagem `{ t: 'acorda
 
 - **Os dois precisam estar online ao mesmo tempo** para o pedido chegar e, depois, para as mensagens
   sincronizarem: a DM só tem dois membros, então não há um terceiro peer guardando o histórico.
-- **Metadado:** quem sabe o seu ID consegue ver, pelo tracker, quando a sua caixa de entrada está online. A opção
-  "Ninguém" elimina isso.
+- **Metadado:** quem sabe o seu ID consegue ver, pelo tracker, quando a sua caixa de entrada está online. O nível
+  **Alto** elimina isso.
 - O nó sempre ligado (`src/no/`) **não** serve de caixa postal. Ele é membro de grupos, não de caixas de entrada.
 
 ## Estrutura de canais: decisão
@@ -165,7 +195,7 @@ quebraria isso. Ficaram anotadas como possibilidades futuras, sem previsão:
 | 2. Caixa de entrada e pedido por ID | 7 |
 | 3. Aceitar / recusar | 3 |
 | 4. Atalho "Mensagem direta" no membro | 1 |
-| 5. Filtro de desconhecidos | 2 |
+| 5. Níveis de privacidade (Normal / Médio / Alto) | 2 |
 | 6. Chamada com toque e registro | 4 |
 | **Total** | **~6** |
 
@@ -180,8 +210,9 @@ Tomadas:
 - **Recusar avisa quem pediu e bloqueia** a chave dele (ver [Recusa](#recusa)).
 - A caixa de entrada só recebe pedidos: a conversa acontece sempre na sala da DM.
 
-Em aberto:
+- **Todo pedido passa por Aceitar / Recusar**, inclusive de quem está num grupo em comum.
+- **Níveis de privacidade** Normal (padrão) / Médio / Alto (ver [Níveis de privacidade](#níveis-de-privacidade)).
+- **O pedido leva a primeira mensagem**, assinada e mostrada como prévia (ver
+  [Primeira mensagem](#primeira-mensagem)).
 
-- Quem está num grupo em comum abre a DM direto ou também passa por aceitar/recusar?
-- Padrão de "Receber mensagens diretas de" para usuários novos: Todos ou Só quem está em grupos comigo?
-- O pedido leva uma primeira mensagem, que o outro vê antes de aceitar?
+Nenhuma decisão em aberto no momento.

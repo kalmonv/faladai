@@ -4,7 +4,11 @@
 import { ICE_SERVERS } from './ice.js';
 
 /** Trackers padrão do peerlink: sempre usados, para que todos tenham ao menos um em comum. */
-export const TRACKERS_PADRAO = ['wss://tracker.openwebtorrent.com', 'wss://tracker.webtorrent.dev'];
+export const TRACKERS_PADRAO = [
+  'wss://tracker.openwebtorrent.com',
+  'wss://tracker.webtorrent.dev',
+  'wss://tracker.guarix.com.br:2096', // servidor do grupo (server/)
+];
 
 export function trackerValido(url) {
   try {

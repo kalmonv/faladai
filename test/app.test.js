@@ -7,6 +7,7 @@ import { resumo, faltantes } from '../src/core/sync.js';
 import { entradasVisiveis, filtrarRecebidas } from '../src/core/acesso.js';
 import { marcarMencao } from '../src/core/mencoes.js';
 import { canaisVisiveis } from '../src/core/estado.js';
+import { TRACKERS_PADRAO } from '../src/net/rede.js';
 
 class RedeFalsa {
   constructor() {
@@ -526,7 +527,7 @@ describe('App com rede falsa', () => {
     const nova = ana.grupos.get(g).sala;
     expect(nova).not.toBe(antiga);
     expect(rede.salas.has(antiga)).toBe(false);
-    expect(nova.trackers).toEqual(['wss://tracker.openwebtorrent.com', 'wss://tracker.webtorrent.dev', 'wss://meu-tracker.com']);
+    expect(nova.trackers).toEqual([...TRACKERS_PADRAO, 'wss://meu-tracker.com']);
     expect(nova.rtcConfig.iceTransportPolicy).toBe('relay');
   });
 

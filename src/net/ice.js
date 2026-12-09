@@ -12,6 +12,9 @@ export const ICE_SERVERS = [
   // Google (STUN público)
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 
+  // Servidor do grupo (server/)
+  { urls: ['turn:turn.guarix.com.br:8443'], username: 'grupo', credential: 'grupo' },
+
   // metered.ca (teste)
   { urls: 'stun:stun.relay.metered.ca:80' },
   {
