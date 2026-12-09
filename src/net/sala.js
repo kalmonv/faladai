@@ -14,6 +14,8 @@
 //   { t: 'digitando', canal }     — estou digitando neste canal (vale por alguns segundos)
 //   { t: 'voz', canal, camera, tela, semMic, mudo, surdo } — entrei/saí de um canal de voz (canal null = saí), liguei/desliguei
 //                                                    câmera ou tela, mutei/ensurdeci; semMic = estou só ouvindo
+//   { t: 'voz-ver', canal, tipos } — só para um peer: "de você, neste canal, quero estas mídias sob demanda"
+//                                                    (ex.: ['tela']; [] = nada). É o estado inteiro, não um evento.
 //   { t: 'voz-expulsar', alvo, canal } — um admin tirou alguém do canal de voz (vale se o.podeModerar(autor, alvo))
 //   { t: 'resumo', r }            — o que tenho do log (ver core/sync.js)
 //   { t: 'entradas', e: [...] }   — entradas do log
@@ -69,6 +71,8 @@ async function tipoDeConexao(peer) {
   const remoto = stats.get(par.remoteCandidateId);
   return local?.candidateType === 'relay' || remoto?.candidateType === 'relay' ? 'relay' : 'direta';
 }
+
+const TIPOS_MIDIA = ['audio', 'camera', 'tela'];
 
 function estadoVoz(canal, d) {
   const voz = typeof canal === 'string' ? canal : null;
@@ -276,14 +280,23 @@ export class Sala extends EventTarget {
         return this.marcarDigitando(peer.id, a.autor, d.canal);
       case 'voz': {
         const p = this.presenca.get(peer.id);
-        if (p) Object.assign(p, estadoVoz(d.canal, d));
-        else {
+        if (p) {
+          const estado = estadoVoz(d.canal, d);
+          if (estado.voz !== p.voz) delete p.ver; // trocou de canal (ou saiu): os pedidos de mídia perdem a validade
+          Object.assign(p, estado);
+        } else {
           // Membro aceito sem "ola" registrado (o dele se perdeu ou foi descartado quando era pendente):
           // a mensagem "voz" traz o estado completo, então cria a presença com ela e pede o "ola" (para o status).
           if (!a.completo) return;
           this.presenca.set(peer.id, { autor: a.autor, ...estadoVoz(d.canal, d), status: 'online' });
           this.enviarOla(peer, { pedir: true });
         }
+        return this.mudou();
+      }
+      case 'voz-ver': {
+        const p = this.presenca.get(peer.id);
+        if (!p || !CANAL_RE.test(d.canal ?? '') || !Array.isArray(d.tipos) || d.tipos.length > TIPOS_MIDIA.length) return;
+        p.ver = { canal: d.canal, tipos: TIPOS_MIDIA.filter((t) => d.tipos.includes(t)) };
         return this.mudou();
       }
       case 'voz-expulsar':
@@ -462,16 +475,33 @@ export class Sala extends EventTarget {
     return achou;
   }
 
-  /** [{ peerId, autor, camera, tela, semMic, mudo, surdo }] dos membros aceitos que estão no canal de voz. */
+  /**
+   * [{ peerId, autor, camera, tela, semMic, mudo, surdo, ver }] dos membros aceitos que estão no canal de voz.
+   * ver = mídias sob demanda que o peer pediu de mim neste canal (ver 'voz-ver').
+   */
   participantesVoz(canal) {
     return [...this.presenca]
       .filter(([peerId, p]) => p.voz === canal && this.auth.get(peerId)?.completo)
-      .map(([peerId, p]) => ({ peerId, autor: p.autor, camera: p.camera, tela: p.tela, semMic: p.semMic, mudo: p.mudo, surdo: p.surdo }));
+      .map(([peerId, p]) => ({
+        peerId, autor: p.autor, camera: p.camera, tela: p.tela, semMic: p.semMic, mudo: p.mudo, surdo: p.surdo,
+        ver: p.ver?.canal === canal ? p.ver.tipos : [],
+      }));
   }
 
   enviarMidia(peerId, stream, meta) {
     const peer = this.pl?.peers.get(peerId);
     return peer ? this.pl.sendMedia(peer, stream, meta) : null;
+  }
+
+  /** Diz a um peer quais mídias sob demanda quero dele neste canal (o estado inteiro: [] = nenhuma). */
+  pedirMidia(peerId, canal, tipos) {
+    const peer = this.pl?.peers.get(peerId);
+    if (peer && this.auth.get(peerId)?.completo) this.enviar(peer, { t: 'voz-ver', canal, tipos });
+  }
+
+  /** Parei de transmitir este tipo: os pedidos dele valem só para a transmissão que acabou. */
+  esquecerPedidos(tipo) {
+    for (const p of this.presenca.values()) if (p.ver) p.ver.tipos = p.ver.tipos.filter((t) => t !== tipo);
   }
 
   // ---------- estado ----------

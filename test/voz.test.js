@@ -65,8 +65,23 @@ class SalaFalsa extends EventTarget {
     this.anuncios.push({ canal, ...extras });
     this.dispatchEvent(new Event('mudou'));
   }
+  participantes = [{ peerId: 'p1', autor: 'ANA', camera: false, tela: false, semMic: false, ver: [] }];
   participantesVoz() {
-    return [{ peerId: 'p1', autor: 'ANA', camera: false, tela: false, semMic: false }];
+    return this.participantes;
+  }
+  /** Muda a presença de p1 e avisa (como a sala real ao receber 'voz'/'voz-ver'). */
+  mudarP1(campos) {
+    Object.assign(this.participantes[0], campos);
+    this.dispatchEvent(new Event('mudou'));
+  }
+  pedidos = [];
+  pedirMidia(peerId, canal, tipos) {
+    this.pedidos.push({ peerId, canal, tipos });
+  }
+  esquecidos = [];
+  esquecerPedidos(tipo) {
+    this.esquecidos.push(tipo);
+    for (const p of this.participantes) p.ver = p.ver.filter((t) => t !== tipo);
   }
   autorDe(peerId) {
     return peerId === 'p1' ? 'ANA' : null;
@@ -530,6 +545,8 @@ describe('Voz: volume por pessoa e silenciar para mim', () => {
 
   it('silenciar para mim cala o microfone dela (não a tela) e apaga o anel', async () => {
     const r = await comAna();
+    sala.mudarP1({ tela: true });
+    voz.assistir('p1', 'tela');
     voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'tela' } });
     await voz.alternarMutadoPorMim('ANA');
     expect(r.audio.muted).toBe(true);
@@ -641,5 +658,97 @@ describe('Voz: silenciado por um admin', () => {
     await voz.entrar('g', 'sala');
     voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'audio' } });
     expect(voz.recebidos.get('p1|audio').audio.muted).toBe(true);
+  });
+});
+
+describe('Voz: tela sob demanda', () => {
+  const tiposEnviados = () => sala.enviados.map((e) => e.tipo);
+  const envioDe = (tipo) => sala.sessoes[sala.enviados.findIndex((e) => e.tipo === tipo)];
+
+  async function compartilhando() {
+    getUserMedia.mockResolvedValue(streamFalso());
+    navigator.mediaDevices.getDisplayMedia = vi.fn(async () => streamFalso());
+    await voz.entrar('g', 'sala');
+    await voz.alternarCamera();
+    await voz.alternarTela();
+  }
+
+  it('microfone e câmera vão para todos; a tela só para quem pediu, e para quando deixa de pedir', async () => {
+    await compartilhando();
+    expect(tiposEnviados()).toEqual(['audio', 'camera']);
+
+    sala.mudarP1({ ver: ['tela'] });
+    expect(tiposEnviados()).toEqual(['audio', 'camera', 'tela']);
+    sala.mudarP1({ ver: ['tela'] }); // pedido repetido: não envia de novo
+    expect(tiposEnviados()).toHaveLength(3);
+
+    sala.mudarP1({ ver: [] });
+    expect(envioDe('tela').stop).toHaveBeenCalled();
+    expect(envioDe('camera').stop).not.toHaveBeenCalled();
+  });
+
+  it('parar de compartilhar esquece os pedidos: compartilhar de novo não envia a ninguém', async () => {
+    await compartilhando();
+    sala.mudarP1({ ver: ['tela'] });
+    await voz.alternarTela(); // para
+    expect(sala.esquecidos).toEqual(['tela']);
+    await voz.alternarTela(); // compartilha de novo
+    expect(tiposEnviados().filter((t) => t === 'tela')).toHaveLength(1);
+  });
+
+  it('sair do canal também esquece os pedidos', async () => {
+    await compartilhando();
+    await voz.sair();
+    expect(sala.esquecidos).toEqual(['tela']);
+  });
+
+  it('assistir pede a tela; só a recebo depois de pedir; parar some na hora e avisa', async () => {
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    sala.mudarP1({ tela: true });
+
+    voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'tela' } });
+    expect(voz.recebidos.has('p1|tela')).toBe(false); // não pedi: ignorada
+
+    voz.assistir('p1');
+    expect(voz.assistindoA('p1')).toBe(true);
+    expect(sala.pedidos).toEqual([{ peerId: 'p1', canal: 'sala', tipos: ['tela'] }]);
+    voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'tela' } });
+    expect(voz.recebidos.has('p1|tela')).toBe(true);
+
+    voz.pararDeAssistir('p1');
+    expect(voz.recebidos.has('p1|tela')).toBe(false);
+    expect(sala.pedidos.at(-1)).toEqual({ peerId: 'p1', canal: 'sala', tipos: [] });
+  });
+
+  it('câmera continua chegando sem pedir', async () => {
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'camera' } });
+    expect(voz.recebidos.has('p1|camera')).toBe(true);
+    voz.assistir('p1', 'camera'); // não é sob demanda: nada a pedir
+    expect(sala.pedidos).toEqual([]);
+  });
+
+  it('quem parou de compartilhar sai do "assistindo" (compartilhar de novo pede um novo clique)', async () => {
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    sala.mudarP1({ tela: true });
+    voz.assistir('p1');
+    voz.receberMidia({ peerId: 'p1', stream: streamFalso(), meta: { canal: 'sala', tipo: 'tela' } });
+
+    sala.mudarP1({ tela: false });
+    expect(voz.assistindoA('p1')).toBe(false);
+    expect(voz.recebidos.has('p1|tela')).toBe(false);
+    expect(sala.pedidos.at(-1)).toEqual({ peerId: 'p1', canal: 'sala', tipos: [] });
+  });
+
+  it('sair do canal limpa o que eu assistia', async () => {
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    sala.mudarP1({ tela: true });
+    voz.assistir('p1');
+    await voz.sair();
+    expect(voz.assistindo.size).toBe(0);
   });
 });

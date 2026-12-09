@@ -82,13 +82,13 @@ describe('Sala: presença de voz', () => {
     const p2 = await conectar(sala, enviados, 'p2', bia);
     await sala.tratar(p1, msg({ t: 'ola', autor: 'MENTIRA', voz: 'sala', camera: true, tela: false }));
     await sala.tratar(p2, msg({ t: 'ola', voz: null }));
-    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p1', autor: ana.pub, camera: true, tela: false, semMic: false, mudo: false, surdo: false }]);
+    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p1', autor: ana.pub, camera: true, tela: false, semMic: false, mudo: false, surdo: false, ver: [] }]);
 
     await sala.tratar(p2, msg({ t: 'voz', canal: 'sala', tela: true }));
     await sala.tratar(p1, msg({ t: 'voz', canal: 'sala', camera: false }));
     expect(sala.participantesVoz('sala')).toEqual([
-      { peerId: 'p1', autor: ana.pub, camera: false, tela: false, semMic: false, mudo: false, surdo: false },
-      { peerId: 'p2', autor: bia.pub, camera: false, tela: true, semMic: false, mudo: false, surdo: false },
+      { peerId: 'p1', autor: ana.pub, camera: false, tela: false, semMic: false, mudo: false, surdo: false, ver: [] },
+      { peerId: 'p2', autor: bia.pub, camera: false, tela: true, semMic: false, mudo: false, surdo: false, ver: [] },
     ]);
   });
 
@@ -108,7 +108,7 @@ describe('Sala: presença de voz', () => {
     const p = await conectar(sala, enviados, 'p9', ana);
     enviados.length = 0;
     await sala.tratar(p, msg({ t: 'voz', canal: 'sala', camera: true }));
-    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p9', autor: ana.pub, camera: true, tela: false, semMic: false, mudo: false, surdo: false }]);
+    expect(sala.participantesVoz('sala')).toEqual([{ peerId: 'p9', autor: ana.pub, camera: true, tela: false, semMic: false, mudo: false, surdo: false, ver: [] }]);
     expect(sala.presenca.get('p9').status).toBe('online');
     expect(enviados.map((m) => [m.dados.t, m.dados.pedir])).toEqual([['ola', true]]);
 
@@ -156,6 +156,60 @@ describe('Sala: presença de voz', () => {
 
     sala.anunciarVoz('sala', { mudo: true, surdo: true });
     expect(sala.minhaVoz).toMatchObject({ mudo: true, surdo: true });
+  });
+});
+
+describe('Sala: pedidos de mídia sob demanda (voz-ver)', () => {
+  async function comAna() {
+    const { sala, enviados } = await novaSala();
+    const p = await conectar(sala, enviados, 'p1', await chaves());
+    await sala.tratar(p, msg({ t: 'ola', voz: 'sala' }));
+    return { sala, enviados, p };
+  }
+
+  it('guarda o que o peer pediu de mim, só tipos conhecidos, e só no canal pedido', async () => {
+    const { sala, p } = await comAna();
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'sala', tipos: ['tela', 'hack', 'tela'] }));
+    expect(sala.participantesVoz('sala')[0].ver).toEqual(['tela']);
+
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'sala', tipos: [] }));
+    expect(sala.participantesVoz('sala')[0].ver).toEqual([]);
+
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'outra', tipos: ['tela'] }));
+    expect(sala.participantesVoz('sala')[0].ver).toEqual([]); // pedido de outro canal não vale aqui
+  });
+
+  it('ignora pedidos malformados', async () => {
+    const { sala, p } = await comAna();
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'sala', tipos: 'tela' }));
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'SALA!', tipos: ['tela'] }));
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'sala', tipos: ['tela', 'tela', 'tela', 'tela'] }));
+    expect(sala.participantesVoz('sala')[0].ver).toEqual([]);
+  });
+
+  it('trocar de canal ou sair esquece o pedido', async () => {
+    const { sala, p } = await comAna();
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'sala', tipos: ['tela'] }));
+    await sala.tratar(p, msg({ t: 'voz', canal: 'sala', mudo: true })); // mesmo canal: continua
+    expect(sala.participantesVoz('sala')[0].ver).toEqual(['tela']);
+    await sala.tratar(p, msg({ t: 'voz', canal: null }));
+    await sala.tratar(p, msg({ t: 'voz', canal: 'sala' }));
+    expect(sala.participantesVoz('sala')[0].ver).toEqual([]);
+  });
+
+  it('esquecerPedidos (parei de compartilhar) zera o tipo para todos', async () => {
+    const { sala, p } = await comAna();
+    await sala.tratar(p, msg({ t: 'voz-ver', canal: 'sala', tipos: ['tela'] }));
+    sala.esquecerPedidos('tela');
+    expect(sala.participantesVoz('sala')[0].ver).toEqual([]);
+  });
+
+  it('pedirMidia manda o estado só para aquele peer', async () => {
+    const { sala, enviados } = await comAna();
+    enviados.length = 0;
+    sala.pedirMidia('p1', 'sala', ['tela']);
+    sala.pedirMidia('desconhecido', 'sala', ['tela']);
+    expect(enviados).toEqual([{ para: 'p1', dados: { t: 'voz-ver', canal: 'sala', tipos: ['tela'] } }]);
   });
 });
 

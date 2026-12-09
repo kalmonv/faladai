@@ -1,6 +1,7 @@
 <script setup>
 // Vídeos do canal de voz: telas compartilhadas primeiro, depois as pessoas (câmera ou avatar grande).
 // Clique destaca um quadro; duplo clique abre em tela cheia.
+// A tela dos outros é sob demanda: o quadro dela aparece com um botão "Assistir" e só então o vídeo é pedido.
 //
 // Tamanho dos quadros: calculado em JS a partir do espaço do <main> (sem barra de rolagem). O palco usa até
 // 45% da altura (70% com um quadro em destaque); escolhe o número de colunas que deixa os quadros 16:9 maiores.
@@ -27,9 +28,21 @@ const quadros = doApp(() => {
   const autorDe = new Map(participantes.map((p) => [p.chave, p.autor]));
   const rotulo = (chave) => (estado ? nomeNoGrupo(estado, autorDe.get(chave) ?? '?') : '?');
 
-  const telas = videos
-    .filter((v) => v.tipo === 'tela')
-    .map((v) => ({ id: v.chave, stream: v.stream, icone: 'icon-[lucide--monitor-up]', texto: v.peerId === 'eu' ? 'Sua tela' : 'Tela de ' + rotulo(v.peerId) }));
+  // Telas vêm da presença (quem anunciou que compartilha), não dos vídeos recebidos: a dos outros só chega se eu pedir.
+  const tela = new Map(videos.filter((v) => v.tipo === 'tela').map((v) => [v.peerId, v]));
+  const telas = participantes
+    .filter((p) => p.tela)
+    .map((p) => {
+      const eu = p.chave === 'eu';
+      const assistindo = eu || app.voz.assistindoA(p.chave, 'tela');
+      return {
+        id: `tela:${p.chave}`,
+        stream: assistindo ? (tela.get(p.chave)?.stream ?? null) : null,
+        tela: eu ? null : { peerId: p.chave, assistindo },
+        icone: 'icon-[lucide--monitor-up]',
+        texto: eu ? 'Sua tela' : 'Tela de ' + rotulo(p.chave),
+      };
+    });
   const pessoas = participantes.map((p) => {
     const cam = camera.get(p.chave);
     return {
@@ -115,6 +128,11 @@ const exibidos = computed(() => {
 });
 const alternarFoco = (id) => (foco.value = foco.value === id ? null : id);
 const telaCheia = (ev) => ev.currentTarget.requestFullscreen?.();
+const assistir = (t) => app.voz.assistir(t.peerId, 'tela');
+const pararDeAssistir = (q) => {
+  if (foco.value === q.id) foco.value = null;
+  app.voz.pararDeAssistir(q.tela.peerId, 'tela');
+};
 // Botão direito (ou toque longo): volume e opções de quem está no quadro.
 const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app.voz.atual?.canal, q.autor);
 </script>
@@ -138,7 +156,31 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       @dblclick="telaCheia"
     >
       <VideoStream v-if="q.stream" :stream="q.stream" :espelho="q.espelho" />
-      <Avatar v-else :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="aspect-square h-[55%] max-h-18 text-2xl" />
+      <Avatar v-else-if="!q.tela" :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="aspect-square h-[55%] max-h-18 text-2xl" />
+      <button
+        v-else-if="!q.tela.assistindo"
+        type="button"
+        class="flex flex-col items-center gap-1.5 rounded-lg bg-black/40 px-4 py-2.5 text-sm hover:bg-black/60"
+        title="Começar a receber esta tela"
+        @click.stop="assistir(q.tela)"
+        @dblclick.stop
+      >
+        <span class="icon-[lucide--monitor-play] text-3xl"></span>Assistir
+      </button>
+      <div v-else class="flex flex-col items-center gap-1.5 text-sm text-texto-fraco">
+        <span class="icon-[lucide--loader-circle] animate-spin text-3xl"></span>Conectando…
+      </div>
+      <button
+        v-if="q.tela?.assistindo"
+        type="button"
+        class="absolute top-2 right-2 grid size-7 place-items-center rounded bg-black/65 hover:bg-black/85"
+        title="Parar de assistir"
+        aria-label="Parar de assistir"
+        @click.stop="pararDeAssistir(q)"
+        @dblclick.stop
+      >
+        <span class="icon-[lucide--eye-off]"></span>
+      </button>
       <div class="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded bg-black/65 px-2 py-0.5 text-[13px]">
         <span v-if="q.icone" class="mr-1" :class="q.icone"></span>{{ q.texto }}
       </div>

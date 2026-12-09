@@ -2,6 +2,8 @@
 //
 // Cada participante envia cada mídia local ativa ('audio' do microfone, 'camera', 'tela')
 // para cada outro participante, numa sessão sendMedia separada com meta { canal, tipo }.
+// A tela é sob demanda: só vai para quem pediu (assistir(); o pedido chega pela mensagem 'voz-ver' da sala).
+// Quem compartilha a tela aparece para os outros com um botão "Assistir"; microfone e câmera vão para todos.
 // Quem está em qual canal, e com câmera/tela ligadas, vem da presença da sala ({ t: 'voz' }),
 // não do log: é efêmero. Só se pode estar em um canal de voz por vez (como no Discord).
 //
@@ -35,6 +37,7 @@ function suportaPadrao(motor) {
 }
 
 const TIPOS = ['audio', 'camera', 'tela'];
+export const SOB_DEMANDA = ['tela']; // só enviados a quem pediu
 const LIMIAR_FALA = 0.015; // RMS acima disso = falando (≈ -36 dB)
 const INTERVALO_MEDICAO_MS = 60; // também é o atraso máximo para abrir a transmissão com sensibilidade manual
 // Continua "falando" por este tempo depois do último som: sem isso o anel verde pisca entre as sílabas.
@@ -121,6 +124,7 @@ export class Voz extends EventTarget {
     this.envios = new Map(); // `${peerId}|${tipo}` -> { sessao, stream }
     this.recebidos = new Map(); // `${peerId}|${tipo}` -> { peerId, tipo, stream, audio }
     this.flags = new Map(); // peerId -> { camera, tela } visto por último (para detectar desligamentos)
+    this.assistindo = new Set(); // `${peerId}|${tipo}` das mídias sob demanda que pedi para receber
     this.ctx = null;
     this.medidores = new Map(); // 'eu' | peerId -> AnalyserNode
     this.falando = new Set();
@@ -228,6 +232,7 @@ export class Voz extends EventTarget {
     for (const chave of [...this.recebidos.keys()]) this.pararRecebido(chave);
     this.liberarMicrofone();
     for (const tipo of TIPOS) this.desligarLocal(tipo);
+    for (const tipo of SOB_DEMANDA) sala.esquecerPedidos?.(tipo);
     clearInterval(this.timer);
     clearTimeout(this.timerPtt);
     this.ptt = this.vozAberta = false;
@@ -235,6 +240,7 @@ export class Voz extends EventTarget {
     this.falando.clear();
     this.ultimaFala.clear();
     this.flags.clear();
+    this.assistindo.clear(); // quem transmite esquece os pedidos ao me ver sair do canal
     await this.ctx?.close().catch(() => {});
     this.ctx = this.sala = this.atual = null;
     this.semMicrofone = false;
@@ -422,6 +428,8 @@ export class Voz extends EventTarget {
     if (!this.local[tipo]) return;
     this.desligarLocal(tipo);
     for (const [chave, e] of [...this.envios]) if (e.tipo === tipo) this.pararEnvio(chave);
+    // Compartilhar de novo começa sem espectadores: cada um decide se quer assistir outra vez.
+    if (SOB_DEMANDA.includes(tipo)) this.sala?.esquecerPedidos?.(tipo);
     if (this.atual) this.anunciar();
     this.mudou();
   }
@@ -448,11 +456,12 @@ export class Voz extends EventTarget {
     if (!this.atual) return;
     const presentes = new Map(this.sala.participantesVoz(this.atual.canal).map((p) => [p.peerId, p]));
 
-    // Envia cada mídia local ativa para cada participante que ainda não a recebe.
-    for (const peerId of presentes.keys()) {
+    // Envia cada mídia local ativa para cada participante que ainda não a recebe (as sob demanda, só se pediu).
+    const quer = (p, tipo) => !SOB_DEMANDA.includes(tipo) || !!p.ver?.includes(tipo);
+    for (const [peerId, p] of presentes) {
       for (const tipo of TIPOS) {
         const chave = chaveDe(peerId, tipo);
-        if (!this.local[tipo] || this.envios.has(chave)) continue;
+        if (!this.local[tipo] || this.envios.has(chave) || !quer(p, tipo)) continue;
         // Um clone por peer: sessao.stop() encerra as tracks do stream que recebeu.
         const stream = this.local[tipo].clone();
         const sessao = this.sala.enviarMidia(peerId, stream, { canal: this.atual.canal, tipo });
@@ -460,7 +469,8 @@ export class Voz extends EventTarget {
       }
     }
     for (const [chave, e] of [...this.envios]) {
-      if (!presentes.has(e.peerId) || !this.local[e.tipo]) this.pararEnvio(chave);
+      const p = presentes.get(e.peerId);
+      if (!p || !this.local[e.tipo] || !quer(p, e.tipo)) this.pararEnvio(chave);
     }
 
     // Remove o que recebemos de quem saiu, ou que desligou a câmera/tela.
@@ -468,6 +478,17 @@ export class Voz extends EventTarget {
       const p = presentes.get(r.peerId);
       const desligou = r.tipo !== 'audio' && p && this.flags.get(r.peerId)?.[r.tipo] && !p[r.tipo];
       if (!p || desligou) this.pararRecebido(chave);
+    }
+    // Quem saiu ou parou de compartilhar: deixo de assistir (se voltar a compartilhar, aparece o "Assistir").
+    for (const chave of [...this.assistindo]) {
+      const i = chave.lastIndexOf('|');
+      const peerId = chave.slice(0, i);
+      const tipo = chave.slice(i + 1);
+      const p = presentes.get(peerId);
+      if (p && p[tipo]) continue;
+      this.assistindo.delete(chave);
+      this.pararRecebido(chave);
+      if (p) this.pedirVer(peerId);
     }
     this.flags = new Map([...presentes].map(([id, p]) => [id, { camera: p.camera, tela: p.tela }]));
 
@@ -479,6 +500,9 @@ export class Voz extends EventTarget {
     if (!this.atual || meta?.canal !== this.atual.canal) return;
     const tipo = TIPOS.includes(meta?.tipo) ? meta.tipo : 'audio';
     const chave = chaveDe(peerId, tipo);
+    // Sob demanda e não pedido (ex.: parei de assistir enquanto a renegociação já vinha): ignora.
+    // Quem transmite encerra o envio ao receber o pedido atualizado.
+    if (SOB_DEMANDA.includes(tipo) && !this.assistindo.has(chave)) return;
     this.pararRecebido(chave);
 
     let audio = null;
@@ -499,6 +523,38 @@ export class Voz extends EventTarget {
       }
     });
     this.mudou();
+  }
+
+  // ---------- mídias sob demanda (tela) ----------
+
+  /** Estou assistindo (pedi para receber) esta mídia sob demanda deste peer? */
+  assistindoA(peerId, tipo = 'tela') {
+    return this.assistindo.has(chaveDe(peerId, tipo));
+  }
+
+  /** Pede para receber a tela (ou outra mídia sob demanda) de um participante. */
+  assistir(peerId, tipo = 'tela') {
+    const chave = chaveDe(peerId, tipo);
+    if (!this.atual || !SOB_DEMANDA.includes(tipo) || this.assistindo.has(chave)) return;
+    this.assistindo.add(chave);
+    this.pedirVer(peerId);
+    this.mudou();
+  }
+
+  /** Deixa de receber: some daqui na hora, e quem transmite para de enviar ao receber o pedido. */
+  pararDeAssistir(peerId, tipo = 'tela') {
+    const chave = chaveDe(peerId, tipo);
+    if (!this.assistindo.delete(chave)) return;
+    this.pararRecebido(chave);
+    this.pedirVer(peerId);
+    this.mudou();
+  }
+
+  /** Manda a este peer a lista completa do que quero dele. */
+  pedirVer(peerId) {
+    if (!this.atual) return;
+    const tipos = SOB_DEMANDA.filter((t) => this.assistindo.has(chaveDe(peerId, t)));
+    this.sala.pedirMidia?.(peerId, this.atual.canal, tipos);
   }
 
   pararEnvio(chave) {
