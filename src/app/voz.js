@@ -34,7 +34,7 @@
 import { criarCadeiaEfeito, efeitoValido, ganhoMicValido, suportaEfeito } from './efeitos.js';
 import { ganhoNormalizado } from './sons.js';
 import { MAX_SOM_MS } from '../core/estado.js';
-import { restricoesTela, modoTelaValido, PERFIS_TELA } from '../net/video.js';
+import { restricoesTela, opcoesCapturaTela, modoTelaValido, PERFIS_TELA } from '../net/video.js';
 
 // Efeitos sonoros (soundboard): cada um toca a própria cópia do arquivo, então quem ouve decide.
 // Os limites abaixo são conferidos aqui, por quem ouve: um app modificado não consegue impô-los aos outros.
@@ -665,8 +665,8 @@ export class Voz extends EventTarget {
     modo = modoTelaValido(modo);
     if (this.local.tela) return this.definirModoTela(modo);
     // getDisplayMedia antes de qualquer await: o navegador exige que venha logo do clique.
-    // audio: true permite compartilhar o som da aba/tela (quando o navegador oferece).
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: restricoesTela(modo), audio: true });
+    // Pede também o som da aba/tela (quando o navegador oferece), sem as vozes da própria chamada.
+    const stream = await navigator.mediaDevices.getDisplayMedia(opcoesCapturaTela(modo));
     if (!this.atual || this.local.tela) {
       for (const t of stream.getTracks()) t.stop(); // saiu da chamada (ou já compartilhou) enquanto escolhia
       return;

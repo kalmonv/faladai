@@ -1188,7 +1188,10 @@ describe('Voz: modos do compartilhamento de tela', () => {
     await voz.compartilharTela('nitidez');
     expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledWith({
       video: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 15, max: 15 } },
-      audio: true,
+      // o som da tela não leva as vozes da chamada nem passa pelo processamento de microfone
+      audio: { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      selfBrowserSurface: 'exclude', // a aba do faladai não aparece no seletor
+      systemAudio: 'include',
     });
     expect(telaFalsa.track.contentHint).toBe('detail');
     expect(voz.modoTelaAtivo).toBe('nitidez');

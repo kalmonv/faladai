@@ -11,7 +11,21 @@ interface em `src/ui/principal/Palco.vue` e `src/ui/comum/VideoStream.vue`.
 | Fonte | Resolução / taxa | Observação |
 | --- | --- | --- |
 | Câmera | 640×360, 24 fps | Dispositivo escolhido nas configurações |
-| Tela | até 1920×1080, 15 a 60 fps conforme o modo | Inclui o som da aba quando o navegador permite |
+| Tela | até 1920×1080, 15 a 60 fps conforme o modo | Inclui o som da aba ou do sistema quando o navegador permite (ver abaixo) |
+
+### Som da tela sem as vozes da chamada
+
+O som compartilhado não deve levar as vozes da chamada: cada um ouviria a própria voz de volta, atrasada.
+`opcoesCapturaTela()` pede ao `getDisplayMedia`:
+
+- `selfBrowserSurface: 'exclude'`: a aba do faladai não aparece no seletor;
+- `audio.restrictOwnAudio: true`: tira da captura o que a própria página toca. Vale também para o som do
+  sistema (tela inteira), nos navegadores que suportam;
+- `echoCancellation`, `noiseSuppression` e `autoGainControl` desligados: é som de aba ou sistema, não voz;
+- `systemAudio: 'include'`: oferece o som do sistema ao compartilhar a tela inteira.
+
+O navegador ignora as opções que não conhece. Num navegador sem `restrictOwnAudio`, a tela inteira com som
+ainda leva a chamada; compartilhar uma aba nunca leva.
 
 ## Modos da tela
 

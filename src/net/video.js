@@ -61,6 +61,32 @@ export function restricoesTela(modo) {
   };
 }
 
+// Som da tela: é o som da aba ou do sistema, não uma voz. Por isso vai sem o processamento de microfone
+// (cancelamento de eco, supressão de ruído e ganho automático estragam música e jogo).
+// restrictOwnAudio tira da captura o que o próprio faladai toca (as vozes da chamada). Sem isso, quem
+// compartilha a tela inteira com som devolve a cada um a própria voz, atrasada.
+export const AUDIO_TELA = {
+  restrictOwnAudio: true,
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+};
+
+/**
+ * Opções do getDisplayMedia. selfBrowserSurface 'exclude' tira a aba do faladai do seletor: ela só
+ * mostraria a própria chamada e levaria junto o som dela. systemAudio 'include' oferece o som do sistema
+ * ao compartilhar a tela inteira (restrictOwnAudio tira dele a chamada, onde o navegador suporta).
+ * O navegador ignora as opções que não conhece.
+ */
+export function opcoesCapturaTela(modo) {
+  return {
+    video: restricoesTela(modo),
+    audio: { ...AUDIO_TELA },
+    selfBrowserSurface: 'exclude',
+    systemAudio: 'include',
+  };
+}
+
 /** Lista de codecs com o H.264 na frente (a ordem relativa dos demais, e o fallback, se mantêm). */
 export function h264Primeiro(codecs) {
   const h264 = (c) => /\/h264$/i.test(c.mimeType);
