@@ -35,6 +35,12 @@ watchEffect(() => {
 
 // Trocou de grupo: a gaveta de membros (do grupo anterior) fecha.
 watch(() => nav.grupo, () => (paineis.direito = false));
+// Abriu uma conversa direta com o contato desconectado: disca agora, sem esperar o próximo agendamento.
+watch(
+  () => g.value?.dm,
+  (dm) => dm && app.contatos?.discarAgora(dm),
+  { immediate: true },
+);
 // A tela cresceu: o que era gaveta virou coluna fixa.
 watch(() => tela.md, (md) => md && (paineis.esquerdo = false));
 watch(() => tela.lg, (lg) => lg && (paineis.direito = false));

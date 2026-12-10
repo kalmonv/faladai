@@ -31,7 +31,7 @@
 // Áudio chega pelo evento 'media' e é repassado como evento 'midia' desta sala.
 
 import Peerlink from 'peerlink';
-import { instalarOpus, ajustarEnvioAudio } from './opus.js';
+import { ajustarSdpOpus, ajustarEnvioAudio } from './opus.js';
 import { ajustarEnvioTela } from './video.js';
 import { faltantes, resumo, emLotes } from '../core/sync.js';
 import { aleatorio, utf8, hex, fromB64url } from '../core/bytes.js';
@@ -51,15 +51,11 @@ export const DIGITANDO_MS = 6000; // quanto vale um aviso de "digitando" (quem d
 const statusValido = (v) => (STATUS.includes(v) ? v : 'online');
 const hexDoHash = (hash) => hex(fromB64url(hash));
 
-/** Fingerprints DTLS das duas pontas (do SDP do RTCPeerConnection interno do peerlink; '' se indisponível). */
+/** Fingerprints DTLS das duas pontas ('algoritmo valor', minúsculas; '' se indisponível). */
 function fingerprints(peer) {
-  const pc = peer.peer?._pc;
-  const ler = (d) => {
-    const m = typeof d?.sdp === 'string' ? d.sdp.match(/^a=fingerprint:[ \t]*(\S+)[ \t]+(\S+)/im) : null;
-    return m ? `${m[1]} ${m[2]}`.toLowerCase() : '';
-  };
   try {
-    return { local: ler(pc?.localDescription), remoto: ler(pc?.remoteDescription) };
+    const fp = peer.getFingerprints();
+    return { local: fp.local, remoto: fp.remote };
   } catch {
     return { local: '', remoto: '' };
   }
@@ -68,19 +64,22 @@ function fingerprints(peer) {
 export const textoProva = (grupo, fpAssinante, fpOutro, nonce, autor) =>
   ['faladai-prova-v1', grupo, fpAssinante, fpOutro, nonce, autor].join('|');
 
-async function tipoDeConexao(peer) {
-  const pc = peer.peer?._pc;
-  if (!pc?.getStats) return null;
-  const stats = await pc.getStats();
-  let par = null;
-  stats.forEach((s) => {
-    if (s.type === 'transport' && s.selectedCandidatePairId) par = stats.get(s.selectedCandidatePairId);
-  });
-  if (!par) stats.forEach((s) => s.type === 'candidate-pair' && (s.selected || s.nominated) && s.state === 'succeeded' && (par ??= s));
-  if (!par) return null;
-  const local = stats.get(par.localCandidateId);
-  const remoto = stats.get(par.remoteCandidateId);
-  return local?.candidateType === 'relay' || remoto?.candidateType === 'relay' ? 'relay' : 'direta';
+/**
+ * Rota em uso com o peer, ou null enquanto não há par de candidatos selecionado:
+ * { conexao: 'direta' | 'relay', local, remoto (tipos de candidato: host, srflx, prflx, relay),
+ *   protocolo (udp | tcp), protocoloRelay (udp | tcp | tls, até o TURN), rtt (ms, medido pelo ICE) }
+ */
+export async function rotaDoPeer(peer) {
+  const info = await peer.getConnectionInfo?.();
+  if (!info) return null;
+  return {
+    conexao: info.type === 'relay' ? 'relay' : 'direta',
+    local: info.local ?? null,
+    remoto: info.remote ?? null,
+    protocolo: info.protocol ?? null,
+    protocoloRelay: info.relayProtocol ?? null,
+    rtt: typeof info.rtt === 'number' ? info.rtt : null,
+  };
 }
 
 const TIPOS_MIDIA = ['audio', 'camera', 'tela'];
@@ -105,6 +104,7 @@ export class Sala extends EventTarget {
    * @param {object|null} [o.parciais]  onde gravar downloads em andamento (net/parciais.js ou no/parciais.js);
    *   sem ele, o download vai para a memória, até MAX_NA_MEMORIA
    * @param {(ator: string, alvo: string) => boolean} [o.podeModerar]  quem pode tirar quem da voz
+   * @param {object} [o.transporte]  no lugar do Peerlink próprio (conversa direta: CanalContato de net/contatos.js)
    * @param {(autor: string) => boolean} [o.soMembros]  se dado, só aceita quem passar (sala do segredo antigo,
    *   depois de revogar o convite: só quem já era membro)
    */
@@ -129,11 +129,15 @@ export class Sala extends EventTarget {
   }
 
   async iniciar() {
-    const pl = new Peerlink({
+    // transporte: conversa direta (net/contatos.js, canal do contato). Sem ele, a sala do grupo no tracker.
+    const pl = this.transporte ?? new Peerlink({
       identifier: `faladai:${this.grupo}`,
       secret: this.secret,
       trackers: this.trackers,
       rtcConfig: this.rtcConfig,
+      // Opus em toda renegociação (a mídia só é negociada depois da prova de identidade). O peerlink chama
+      // com (sdp, peer): não repassar o peer, que viraria o 2º parâmetro (params) de ajustarSdpOpus.
+      sdpTransform: (sdp) => ajustarSdpOpus(sdp),
       ...(this.wrtc && { wrtc: this.wrtc }), // só no Node (nó sempre ligado); o padrão é o @roamhq/wrtc
     });
     this.pl = pl;
@@ -172,7 +176,6 @@ export class Sala extends EventTarget {
   // ---------- identidade ----------
 
   aoConectar(peer) {
-    instalarOpus(peer); // antes de qualquer mídia: o áudio só é negociado depois da prova de identidade
     const nonce = aleatorio(16);
     this.auth.set(peer.id, { nonce, autor: null, completo: false });
     this.enviar(peer, { t: 'desafio', n: nonce });
@@ -566,8 +569,8 @@ export class Sala extends EventTarget {
     const peer = this.pl?.peers.get(peerId);
     if (!peer) return null;
     const sessao = this.pl.sendMedia(peer, stream, meta);
-    ajustarEnvioAudio(peer.peer?._pc, stream, meta?.tipo);
-    if (meta?.tipo === 'tela') ajustarEnvioTela(peer.peer?._pc, stream, modoTela);
+    ajustarEnvioAudio(peer.connection, stream, meta?.tipo);
+    if (meta?.tipo === 'tela') ajustarEnvioTela(peer.connection, stream, modoTela);
     return sessao;
   }
 
@@ -585,18 +588,22 @@ export class Sala extends EventTarget {
   // ---------- estado ----------
 
   /**
-   * Diagnóstico de cada peer: latência e tipo de conexão ('direta' | 'relay' | null se desconhecido).
-   * O tipo vem do RTCPeerConnection interno do peerlink (campo privado: se mudar, vira null).
+   * Diagnóstico de cada peer: latência do heartbeat, tipo de conexão ('direta' | 'relay' | null se
+   * desconhecido) e a rota completa (ver rotaDoPeer; null enquanto não há par de candidatos selecionado).
    */
   async diagnostico() {
     if (!this.pl) return [];
     return Promise.all(
-      [...this.pl.peers.values()].map(async (peer) => ({
-        peerId: peer.id,
-        autor: this.auth.get(peer.id)?.autor ?? null,
-        latencia: peer.latency || null,
-        conexao: await tipoDeConexao(peer).catch(() => null),
-      })),
+      [...this.pl.peers.values()].map(async (peer) => {
+        const rota = await rotaDoPeer(peer).catch(() => null);
+        return {
+          peerId: peer.id,
+          autor: this.auth.get(peer.id)?.autor ?? null,
+          latencia: peer.latency || null,
+          conexao: rota?.conexao ?? null,
+          rota,
+        };
+      }),
     );
   }
 

@@ -26,6 +26,11 @@ export function abrirBanco(perfil = 'principal') {
     // reprocessar o log inteiro. Pode ser apagada à vontade: é refeita.
     fotos: 'g',
   });
+  db.version(5).stores({
+    // { pub, nome, segredo, status: 'enviado'|'recebido'|'aceito'|'recusado', dm, desde } — contatos das
+    // conversas diretas (app/contatos.js). Grupos ganham o campo opcional `dm` (chave do contato), sem índice.
+    contatos: 'pub',
+  });
   return db;
 }
 

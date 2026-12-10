@@ -16,9 +16,8 @@
 //      maxBitrate igual ao teto do SDP.
 //    E o contentHint da faixa ('speech' no microfone, 'music' no som da tela).
 //
-// O peerlink não expõe o RTCPeerConnection nem o sdpTransform do simple-peer: o acesso é pelos
-// campos internos (peer.peer._pc / peer.peer.sdpTransform), como em sala.js. Se mudarem, isto
-// simplesmente não se aplica e a chamada segue com o padrão do navegador.
+// O SDP é ajustado pela opção sdpTransform do peerlink (em sala.js) e os senders vêm de
+// peer.connection (o RTCPeerConnection público do peerlink). Sem eles, vale o padrão do navegador.
 
 export const OPUS_FMTP = {
   usedtx: '1',
@@ -81,17 +80,6 @@ export function ajustarSdpOpus(sdp, params = OPUS_FMTP) {
     if (m && !comFmtp.has(`${secao}|${m[1]}`)) final.push(`a=fmtp:${m[1]} ${mesclar('')}`);
   }
   return final.join(fim);
-}
-
-/** Liga o ajuste do Opus no simple-peer interno do peerlink (mantém um sdpTransform que já exista). */
-export function instalarOpus(peer) {
-  const sp = peer?.peer;
-  if (!sp || typeof sp.sdpTransform !== 'function' || sp.sdpTransform.opusFaladai) return false;
-  const anterior = sp.sdpTransform;
-  const novo = (sdp) => ajustarSdpOpus(anterior(sdp));
-  novo.opusFaladai = true;
-  sp.sdpTransform = novo;
-  return true;
 }
 
 async function aplicarNoSender(sender, perfil) {

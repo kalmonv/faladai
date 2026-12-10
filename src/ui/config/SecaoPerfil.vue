@@ -8,6 +8,7 @@ import { agir, copiar } from '../util.js';
 import Bloco from '../comum/Bloco.vue';
 import SenhaAparelho from './SenhaAparelho.vue';
 import Persistencia from './Persistencia.vue';
+import { copiarCartao } from '../estado-ui.js';
 
 const { app } = usarApp();
 const nome = ref(app.nome ?? '');
@@ -22,6 +23,14 @@ function salvar() {
 }
 
 const copiarChave = async () => alert((await copiar(pub)) ? 'Copiada.' : pub);
+
+// ---- cartão de contato (conversas diretas) ----
+const temContatos = doApp(() => !!app.contatos);
+const novoCartao = () =>
+  agir(async () => {
+    await app.contatos.novoCartao();
+    await copiarCartao(app);
+  }, 'Gerar um cartão novo? Quem só tem o cartão atual deixa de conseguir te mandar pedidos. Seus contatos recebem o novo sozinhos.');
 
 // ---- foto ----
 const temFoto = doApp(() => !!app.foto);
@@ -69,6 +78,16 @@ const removerFoto = () => agir(() => app.definirFoto(null), 'Remover sua foto de
     <div class="flex flex-wrap items-center gap-2">
       <code class="rounded-lg border border-borda bg-fundo-0 px-2.5 py-1.5 font-mono text-[13px]" :title="pub">{{ `${curta(pub)}…${pub.slice(-6)}` }}</code>
       <button type="button" class="btn btn-sec btn-md" @click="copiarChave">Copiar chave pública</button>
+    </div>
+  </Bloco>
+  <Bloco v-if="temContatos" titulo="Cartão de contato">
+    <p class="ajuda">
+      Para conversar a dois, sem grupo: quem abrir o link do seu cartão manda um pedido de contato, e a conversa aparece quando você
+      aceitar. Vocês dois precisam estar online para as mensagens chegarem.
+    </p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="btn btn-md" @click="copiarCartao(app)">Copiar meu cartão</button>
+      <button type="button" class="btn btn-sec btn-md" @click="novoCartao">Gerar cartão novo</button>
     </div>
   </Bloco>
   <SenhaAparelho />

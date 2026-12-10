@@ -1,6 +1,7 @@
 // Estado só da interface, compartilhado entre componentes: navegação, diálogos e popups.
 
 import { reactive, shallowRef } from 'vue';
+import { copiar } from './util.js';
 
 /**
  * Tamanho e tipo de tela, como nos breakpoints do Tailwind: md (≥768px) mostra a coluna de canais,
@@ -106,13 +107,48 @@ export function abrirMenuVoz(ev, grupo, canal, autor) {
   menuVoz.value = { grupo, canal, autor, x: ev.clientX, y: ev.clientY };
 }
 
-/** Segue um link #convite= (quando já há identidade). */
+/** Segue um link #convite= ou #contato= (quando já há identidade). */
 export async function tratarConvite(app) {
-  const m = /#convite=(.+)$/.exec(location.hash);
+  const m = /#(convite|contato)=(.+)$/.exec(location.hash);
   if (!m || !app.temIdentidade) return;
   history.replaceState(null, '', location.pathname + location.search);
   try {
-    selecionar(await app.entrarPorConvite(m[1]));
+    if (m[1] === 'contato') await adicionarContatoPorCartao(app, m[2]);
+    else selecionar(await app.entrarPorConvite(m[2]));
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// ---------- contatos (conversas diretas) ----------
+
+/** Link do meu cartão de contato: quem abrir manda um pedido de contato. */
+export const linkCartao = (app) => `${location.origin}${location.pathname}#contato=${app.contatos.cartao()}`;
+
+export async function copiarCartao(app) {
+  const link = linkCartao(app);
+  if (await copiar(link)) {
+    alert('Cartão copiado! Quem abrir este link manda um pedido de contato, que você aceita ou recusa.');
+  } else {
+    await pedirTexto('Copie o seu cartão de contato', { valor: link });
+  }
+}
+
+async function adicionarContatoPorCartao(app, texto) {
+  if (!app.contatos) throw new Error('Conversas diretas não estão disponíveis aqui');
+  const pub = await app.contatos.adicionar(texto);
+  const r = app.contatos.registro(pub);
+  // Já é contato (ou o pedido dele já tinha chegado): abre a conversa, se existir.
+  if (r?.status === 'aceito' && r.dm) return selecionar(r.dm);
+  alert('Pedido de contato enviado. A conversa aparece quando a pessoa aceitar (ela precisa estar online).');
+}
+
+/** Pede o cartão (link ou código) e adiciona o contato. */
+export async function adicionarContato(app) {
+  const texto = await pedirTexto('Cole o cartão de contato (link ou código)', { botao: 'Adicionar' });
+  if (!texto) return;
+  try {
+    await adicionarContatoPorCartao(app, texto);
   } catch (err) {
     alert(err.message);
   }

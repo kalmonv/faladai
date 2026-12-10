@@ -15,7 +15,8 @@ const props = defineProps({ g: { type: Object, default: null } });
 const { app } = usarApp();
 
 const estado = computed(() => props.g?.estado ?? null);
-const souDono = computed(() => estado.value?.dono === app.eu);
+// Numa conversa direta os canais são fixos (texto e chamada): ninguém gerencia.
+const souDono = computed(() => !props.g?.dm && estado.value?.dono === app.eu);
 const textos = doApp(() => {
   if (!estado.value) return [];
   const nao = app.naoLidas(props.g.id).canais;
@@ -60,6 +61,12 @@ async function revogarConvite() {
     alert(err.message);
   }
 }
+
+const removerContato = () =>
+  agir(
+    () => app.contatos.remover(props.g.dm),
+    `Remover ${props.g.nome} dos contatos? A conversa é apagada deste aparelho. A pessoa ainda tem o seu cartão: para que ela não consiga mais te chamar, gere um cartão novo em Configurações → Perfil.`,
+  );
 
 function alternarSilencio() {
   const lista = app.config.get('gruposSilenciados');
@@ -147,14 +154,17 @@ const secao = 'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-1.5
     <div class="flex flex-none items-center gap-0.5 px-1.5 pt-1.5 pb-2 md:px-1 md:pt-0.5">
       <SeletorGrupo :g="g" />
       <template v-if="g">
-        <button type="button" :class="botaoTopo" title="Copiar convite" @click="copiarConvite"><span class="icon-[lucide--user-plus]"></span></button>
-        <button v-if="g.souAdmin" type="button" :class="botaoTopo" title="Revogar convite (gera um link novo)" @click="revogarConvite">
+        <button v-if="g.dm" type="button" :class="botaoTopo" title="Remover contato" @click="removerContato">
+          <span class="icon-[lucide--user-x]"></span>
+        </button>
+        <button v-else type="button" :class="botaoTopo" title="Copiar convite" @click="copiarConvite"><span class="icon-[lucide--user-plus]"></span></button>
+        <button v-if="g.souAdmin && !g.dm" type="button" :class="botaoTopo" title="Revogar convite (gera um link novo)" @click="revogarConvite">
           <span class="icon-[lucide--refresh-cw]"></span>
         </button>
         <button
           type="button"
           :class="botaoTopo"
-          :title="silenciado ? 'Grupo silenciado: clique para voltar a notificar' : 'Silenciar notificações deste grupo'"
+          :title="silenciado ? 'Silenciado: clique para voltar a notificar' : g.dm ? 'Silenciar notificações desta conversa' : 'Silenciar notificações deste grupo'"
           @click="alternarSilencio"
         >
           <span :class="silenciado ? 'icon-[lucide--bell-off]' : 'icon-[lucide--bell]'"></span>

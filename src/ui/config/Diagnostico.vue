@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted, shallowRef } from 'vue';
 import { usarApp } from '../contexto.js';
 import { curta } from '../../core/identidade.js';
 import Bloco from '../comum/Bloco.vue';
+import { textoRota } from './textoRota.js';
 
 const { app } = usarApp();
 const grupos = shallowRef(null);
@@ -15,8 +16,7 @@ async function atualizar() {
     peers: g.peers.map((p) => {
       const estado = app.grupos.get(g.id)?.estado;
       const nome = (p.autor && estado?.membros.get(p.autor)?.nome) || (p.autor ? curta(p.autor) : p.peerId.slice(0, 8));
-      const conexao = p.conexao === 'relay' ? 'via TURN' : p.conexao === 'direta' ? 'direta' : '? conexão';
-      return { id: p.peerId, texto: `${nome} · ${conexao} · ${p.latencia ? `${Math.round(p.latencia)} ms` : '— ms'}` };
+      return { id: p.peerId, texto: `${nome} · ${textoRota(p)}` };
     }),
   }));
 }

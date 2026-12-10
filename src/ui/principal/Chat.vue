@@ -51,9 +51,16 @@ function aoSoltar(ev) {
       </button>
       <!-- "Barra de endereço": canal, grupo e a conexão P2P -->
       <div class="mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-hover-msg px-3 py-1.5">
-        <span v-if="canal" class="icon-[lucide--hash] flex-none text-texto-fraco"></span>
-        <span class="truncate font-semibold">{{ canal?.nome ?? '' }}</span>
-        <span v-if="g?.estado.nome" class="min-w-0 truncate text-[13px] text-texto-fraco">{{ g.estado.nome }}</span>
+        <template v-if="g?.dm">
+          <!-- Conversa direta: o nome da pessoa no lugar de canal e grupo -->
+          <span class="icon-[lucide--at-sign] flex-none text-texto-fraco"></span>
+          <span class="truncate font-semibold">{{ g.nome }}</span>
+        </template>
+        <template v-else>
+          <span v-if="canal" class="icon-[lucide--hash] flex-none text-texto-fraco"></span>
+          <span class="truncate font-semibold">{{ canal?.nome ?? '' }}</span>
+          <span v-if="g?.nome" class="min-w-0 truncate text-[13px] text-texto-fraco">{{ g.nome }}</span>
+        </template>
         <span
           v-if="g"
           class="ml-auto hidden flex-none items-center gap-1.5 text-xs text-texto-fraco sm:flex"
@@ -104,7 +111,11 @@ function aoSoltar(ev) {
     </div>
     <div v-if="!g" class="hidden flex-1 md:block" />
     <div v-else-if="!g.estado.pronto" class="flex-1 p-6 text-center text-texto-fraco">
-      Aguardando alguém do grupo ficar online para sincronizar o histórico…
+      {{
+        g.dm
+          ? `Abrindo a conversa com ${g.nome}: ela chega assim que vocês dois estiverem online…`
+          : 'Aguardando alguém do grupo ficar online para sincronizar o histórico…'
+      }}
     </div>
     <TelaEspera v-else-if="!membro" :g="g" />
     <ListaMensagens v-else :g="g" />

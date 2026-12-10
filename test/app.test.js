@@ -8,6 +8,7 @@ import { entradasVisiveis, filtrarRecebidas } from '../src/core/acesso.js';
 import { marcarMencao } from '../src/core/mencoes.js';
 import { canaisVisiveis } from '../src/core/estado.js';
 import { TRACKERS_PADRAO } from '../src/net/rede.js';
+import { CentralContatos } from './contatosFalsos.js';
 
 class RedeFalsa {
   constructor() {
@@ -15,6 +16,7 @@ class RedeFalsa {
     this.criadas = []; // todas as salas já iniciadas (inclusive destruídas)
     this.pendentes = new Set();
     this.apps = new Set();
+    this.contatos = new CentralContatos();
   }
   rastrear(p) {
     this.pendentes.add(p);
@@ -22,14 +24,14 @@ class RedeFalsa {
   }
   async ocioso() {
     do {
-      while (this.pendentes.size) await Promise.all([...this.pendentes]);
+      while (this.pendentes.size || this.contatos.pendentes.size) await Promise.all([...this.pendentes, ...this.contatos.pendentes]);
       for (const app of this.apps) await app.ocioso(); // publicações automáticas (apelido, pedido de entrada)
       await new Promise((r) => setTimeout(r, 0));
-    } while (this.pendentes.size || [...this.apps].some((a) => a.tarefas.size));
+    } while (this.pendentes.size || this.contatos.pendentes.size || [...this.apps].some((a) => a.tarefas.size));
   }
   /** Um App ligado a esta rede (registrado para ocioso() esperar as tarefas dele). */
   app(perfil) {
-    const app = new App({ perfil, criarSala: this.fabrica });
+    const app = new App({ perfil, criarSala: this.fabrica, criarRedeContatos: this.contatos.fabrica });
     this.apps.add(app);
     return app;
   }
@@ -1024,5 +1026,153 @@ describe('App: efeitos sonoros', () => {
     ana.voz.tocarSom.mockClear();
     ana.aoReceberSom(ana.grupos.get(g), { autor: bia.eu, canal: 'voz', hash });
     expect(ana.voz.tocarSom).not.toHaveBeenCalled();
+  });
+});
+
+describe('Contatos e conversas diretas', () => {
+  /** Bia adiciona o cartão da Ana; Ana aceita. Devolve o id da conversa. */
+  async function amigas() {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    await bia.contatos.adicionar(ana.contatos.cartao());
+    await rede.ocioso();
+    await ana.contatos.aceitar(bia.eu);
+    await rede.ocioso();
+    return { rede, ana, bia };
+  }
+
+  it('pedido: chega para quem tem o cartão, só vira conversa depois de aceitar', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const pedidos = [];
+    ana.contatos.addEventListener('pedido', (ev) => pedidos.push(ev.detail));
+
+    await bia.contatos.adicionar(`https://x/#contato=${ana.contatos.cartao()}`);
+    await rede.ocioso();
+    expect(pedidos).toEqual([{ pub: bia.eu, nome: 'Bia' }]);
+    expect(ana.contatos.registro(bia.eu)).toMatchObject({ status: 'recebido', nome: 'Bia' });
+    expect(bia.contatos.registro(ana.eu)).toMatchObject({ status: 'enviado' });
+    expect(ana.listaGrupos().some((g) => g.dm) || bia.listaGrupos().some((g) => g.dm)).toBe(false);
+
+    await ana.contatos.aceitar(bia.eu);
+    await rede.ocioso();
+    expect(ana.contatos.registro(bia.eu).status).toBe('aceito');
+    expect(bia.contatos.registro(ana.eu)).toMatchObject({ status: 'aceito', nome: 'Ana' });
+    const da = ana.listaGrupos().find((g) => g.dm === bia.eu);
+    const db = bia.listaGrupos().find((g) => g.dm === ana.eu);
+    expect(da.id).toBe(db.id);
+    expect(da.nome).toBe('Bia');
+    expect(db.nome).toBe('Ana');
+    // Quem cria é a menor chave; o outro vira admin (aceito). Texto e voz.
+    expect(da.estado.dono).toBe(ana.eu < bia.eu ? ana.eu : bia.eu);
+    expect(da.meuStatus).toBe('aceito');
+    expect(db.meuStatus).toBe('aceito');
+    expect(canaisVisiveis(db.estado, 'texto').map((c) => c.id)).toEqual(['conversa']);
+    expect(canaisVisiveis(db.estado, 'voz').map((c) => c.id)).toEqual(['chamada']);
+    expect(ana.convite(da.id)).toBeNull();
+  });
+
+  it('mensagens da conversa contam como menção e notificam', async () => {
+    const { rede, ana, bia } = await amigas();
+    const dm = ana.listaGrupos().find((g) => g.dm === bia.eu).id;
+    const avisos = [];
+    ana.addEventListener('mensagem', (ev) => avisos.push(ev.detail));
+    await bia.enviarMensagem(dm, 'conversa', 'oi, Ana');
+    await rede.ocioso();
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatchObject({ grupo: dm, mencao: true });
+    expect(ana.naoLidas(dm)).toMatchObject({ total: 1, mencoes: 1 });
+  });
+
+  it('pedidos cruzados viram contato sem precisar aceitar, com uma conversa só', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    await ana.contatos.adicionar(bia.contatos.cartao());
+    await bia.contatos.adicionar(ana.contatos.cartao());
+    await rede.ocioso();
+    expect(ana.contatos.registro(bia.eu).status).toBe('aceito');
+    expect(bia.contatos.registro(ana.eu).status).toBe('aceito');
+    const ids = [...ana.listaGrupos(), ...bia.listaGrupos()].filter((g) => g.dm).map((g) => g.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it('recusado: os pedidos seguintes são ignorados', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    await bia.contatos.adicionar(ana.contatos.cartao());
+    await rede.ocioso();
+    await ana.contatos.recusar(bia.eu);
+    await rede.ocioso();
+    expect(ana.contatos.lista()).toEqual([]);
+    expect(ana.contatos.conectado(bia.eu)).toBe(false);
+    bia.contatos.discarAgora(ana.eu);
+    await rede.ocioso();
+    expect(ana.contatos.registro(bia.eu).status).toBe('recusado');
+    expect(ana.listaGrupos().some((g) => g.dm)).toBe(false);
+  });
+
+  it('cartão novo: o antigo deixa de achar, os contatos recebem o novo', async () => {
+    const { rede, ana, bia } = await amigas();
+    const antigo = ana.contatos.cartao();
+    const novo = await ana.contatos.novoCartao();
+    await rede.ocioso();
+    expect(novo).not.toBe(antigo);
+    expect(bia.contatos.registro(ana.eu).segredo).toBe(novo.split('.')[1]);
+
+    const cida = await pessoa(rede, 'Cida');
+    await cida.contatos.adicionar(antigo);
+    await rede.ocioso();
+    expect(ana.contatos.registro(cida.eu)).toBeNull();
+  });
+
+  it('remover o contato apaga a conversa deste aparelho', async () => {
+    const { rede, ana, bia } = await amigas();
+    const dm = ana.listaGrupos().find((g) => g.dm === bia.eu).id;
+    await ana.contatos.remover(bia.eu);
+    await rede.ocioso();
+    expect(ana.grupos.has(dm)).toBe(false);
+    expect(ana.contatos.lista()).toEqual([]);
+  });
+
+  it('remover e adicionar de novo (dos dois lados) volta para a mesma conversa, com o histórico', async () => {
+    const { rede, ana, bia } = await amigas();
+    const [criadora, outra] = ana.eu < bia.eu ? [ana, bia] : [bia, ana];
+    const dm = criadora.listaGrupos().find((g) => g.dm).id;
+    await outra.enviarMensagem(dm, 'conversa', 'primeira');
+    await rede.ocioso();
+
+    for (const quem of [outra, criadora]) {
+      const contato = quem === ana ? bia : ana;
+      await quem.contatos.remover(contato.eu);
+      await rede.ocioso();
+      expect(quem.grupos.has(dm)).toBe(false);
+      await quem.contatos.adicionar(contato.contatos.cartao());
+      await rede.ocioso();
+      expect(quem.contatos.registro(contato.eu)).toMatchObject({ status: 'aceito', dm });
+      expect(contato.contatos.registro(quem.eu)).toMatchObject({ status: 'aceito', dm });
+      const textos = quem.grupo(dm).estado.mensagens.get('conversa').map((m) => m.texto);
+      expect(textos).toEqual(['primeira']);
+    }
+  });
+
+  it('cartão inválido, o meu próprio, e cartão colado como convite', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    await expect(ana.contatos.adicionar('nada')).rejects.toThrow('inválido');
+    await expect(ana.contatos.adicionar(ana.contatos.cartao())).rejects.toThrow('próprio');
+    await expect(ana.entrarPorConvite(`#contato=${ana.contatos.cartao()}`)).rejects.toThrow('cartão de contato');
+  });
+
+  it('conversas diretas ficam fora do backup', async () => {
+    const { ana, bia } = await amigas();
+    const g = await ana.criarGrupo('Turma');
+    const { grupos } = await ana.resumoParaBackup();
+    expect(grupos.map((x) => x.id)).toEqual([g]);
+    expect(ana.listaGrupos().some((x) => x.dm === bia.eu)).toBe(true);
   });
 });
