@@ -1173,6 +1173,93 @@ describe('Voz: avisos de entrada e saída', () => {
   });
 });
 
+describe('Voz: leitura do nome de quem entra', () => {
+  let leitor;
+  const membros = new Map([['ANA', { nome: 'Ana' }], ['BIA', { nome: 'Bia' }], ['CAIO', { nome: 'Caio 🎮' }]]);
+  const pessoa = (autor, peerId = autor) => ({ peerId, autor, camera: false, tela: false, semMic: false, ver: [] });
+  const mudarSala = (autores) => {
+    sala.participantes = autores.map((a) => pessoa(a));
+    sala.dispatchEvent(new Event('mudou'));
+  };
+  const falas = () => leitor.falar.mock.calls.map((c) => c[0]);
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    getUserMedia.mockResolvedValue(streamFalso());
+    leitor = { preparar: vi.fn(), falar: vi.fn(() => true), calar: vi.fn() };
+    sala.participantes = []; // começa vazia: todos dos testes entram depois de mim
+    voz = new Voz({ ...app(), eu: 'EU', grupos: new Map([['g', { estado: { membros } }]]) }, { leitor });
+    await voz.entrar('g', 'sala');
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('quem já estava não é lido; quem entra é lido 2 s depois, com o apelido do grupo', () => {
+    expect(leitor.preparar).toHaveBeenCalled();
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(1900);
+    expect(falas()).toEqual([]);
+    vi.advanceTimersByTime(100);
+    expect(falas()).toEqual(['Ana acabou de entrar na chamada.']);
+  });
+
+  it('quem entra na janela vai na mesma frase; a janela não recomeça', () => {
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(1500);
+    mudarSala(['ANA', 'BIA']);
+    vi.advanceTimersByTime(500);
+    expect(falas()).toEqual(['Ana e Bia acabaram de entrar na chamada.']);
+    mudarSala(['ANA', 'BIA', 'CAIO']);
+    vi.advanceTimersByTime(2000);
+    expect(falas()).toEqual(['Ana e Bia acabaram de entrar na chamada.', 'Caio acabou de entrar na chamada.']);
+  });
+
+  it('quem sai dentro da janela não é lido; nome desconhecido vira "Alguém"', () => {
+    mudarSala(['ANA', 'XYZ']);
+    mudarSala(['XYZ']);
+    vi.advanceTimersByTime(2000);
+    expect(falas()).toEqual(['Alguém acabou de entrar na chamada.']);
+  });
+
+  it('a mesma pessoa entrando e saindo só é lida de novo depois de 30 s', () => {
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(2000);
+    mudarSala([]);
+    vi.advanceTimersByTime(5000); // passou da tolerância: saiu de verdade
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(2000);
+    expect(falas()).toHaveLength(1);
+    mudarSala([]);
+    vi.advanceTimersByTime(30000);
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(2000);
+    expect(falas()).toHaveLength(2);
+  });
+
+  it('desligado nas configurações, não lê; os sons de aviso continuam', async () => {
+    const aviso = vi.spyOn(voz, 'tocarAviso');
+    await voz.definirLerNomesVoz(false);
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(2000);
+    expect(falas()).toEqual([]);
+    expect(aviso).toHaveBeenCalledWith('entrou');
+  });
+
+  it('ensurdecer ou sair da chamada cancela a leitura pendente e cala a voz', async () => {
+    mudarSala(['ANA']);
+    voz.alternarSurdo();
+    vi.advanceTimersByTime(2000);
+    expect(falas()).toEqual([]);
+    expect(leitor.calar).toHaveBeenCalledTimes(1);
+    voz.alternarSurdo();
+
+    mudarSala(['ANA', 'BIA']);
+    await voz.sair();
+    vi.advanceTimersByTime(2000);
+    expect(falas()).toEqual([]);
+    expect(leitor.calar).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('Voz: modos do compartilhamento de tela', () => {
   let telaFalsa;
   beforeEach(async () => {

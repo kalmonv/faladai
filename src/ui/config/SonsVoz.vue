@@ -7,7 +7,7 @@ import Interruptor from '../comum/Interruptor.vue';
 
 const { app } = usarApp();
 const v = app.voz;
-const info = doApp(() => ({ volume: Math.round(v.volumeSons * 100), outros: v.sonsDosOutros, avisos: v.avisosVoz }));
+const info = doApp(() => ({ volume: Math.round(v.volumeSons * 100), outros: v.sonsDosOutros, avisos: v.avisosVoz, lerNomes: v.lerNomesVoz }));
 </script>
 
 <template>
@@ -23,6 +23,12 @@ const info = doApp(() => ({ volume: Math.round(v.volumeSons * 100), outros: v.so
       rotulo="Sons de entrada e saída"
       descricao="Um aviso curto quando você ou alguém entra ou sai do canal de voz. Quem cai e volta em poucos segundos não gera aviso."
       :ao-mudar="(ligado) => v.definirAvisosVoz(ligado)"
+    />
+    <Interruptor
+      :ligado="info.lerNomes"
+      rotulo="Ler o nome de quem entra"
+      descricao="Uma voz diz &quot;Ana acabou de entrar na chamada.&quot; Quem entra junto vai na mesma frase. Sai pelo alto-falante padrão do sistema e precisa de uma voz em português no aparelho."
+      :ao-mudar="(ligado) => v.definirLerNomesVoz(ligado)"
     />
     <label class="block">
       <span class="flex justify-between text-sm">

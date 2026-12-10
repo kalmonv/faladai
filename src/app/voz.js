@@ -33,6 +33,7 @@
 // também carrega fora do navegador (o nó sempre ligado, em Node, importa o App inteiro).
 import { criarCadeiaEfeito, efeitoValido, ganhoMicValido, suportaEfeito } from './efeitos.js';
 import { ganhoNormalizado } from './sons.js';
+import { fraseEntrada, leitorPadrao } from './fala.js';
 import { MAX_SOM_MS } from '../core/estado.js';
 import { restricoesTela, opcoesCapturaTela, modoTelaValido, PERFIS_TELA } from '../net/video.js';
 
@@ -54,6 +55,10 @@ const VOLUME_AVISO = 0.15;
 // Quem some do canal e volta antes disso (reconexão rápida) não gera aviso de saída nem de entrada.
 export const TOLERANCIA_SAIDA_MS = 3000;
 const INTERVALO_AVISO_MS = 300; // várias pessoas entrando/saindo juntas: um aviso só
+// Leitura do nome de quem entra: quem entrar até JANELA_LEITURA_MS depois do primeiro vai na mesma frase
+// (a janela não recomeça a cada entrada). A mesma pessoa é lida no máximo uma vez a cada REPETICAO_LEITURA_MS.
+export const JANELA_LEITURA_MS = 2000;
+export const REPETICAO_LEITURA_MS = 30000;
 
 function tocarNotas(ctx, destino, notas) {
   const t = ctx.currentTime;
@@ -154,10 +159,15 @@ export class Voz extends EventTarget {
    * @param {(motor: string) => boolean} [o.suporta]
    * @param {(ctx: AudioContext, stream: MediaStream, efeito: string, o?: { ganho?: number }) => Promise<{stream: MediaStream, efeito: string, trocar(id: string): Promise<void>, definirGanho?(v: number): void, destruir(): void}>} [o.criarEfeito]
    * @param {(efeito: string) => boolean} [o.suportaEfeito]
+   * @param {{ preparar(): void, falar(texto: string, o?: { volume?: number }): boolean, calar(): void }} [o.leitor] leitura dos nomes em voz alta
    */
-  constructor(app, { criarFiltro = criarFiltroPadrao, suporta = suportaPadrao, criarEfeito = criarEfeitoPadrao, suportaEfeito: suportaEf = suportaEfeito } = {}) {
+  constructor(
+    app,
+    { criarFiltro = criarFiltroPadrao, suporta = suportaPadrao, criarEfeito = criarEfeitoPadrao, suportaEfeito: suportaEf = suportaEfeito, leitor = leitorPadrao } = {},
+  ) {
     super();
     this.app = app;
+    this.leitor = leitor;
     this.criarFiltro = criarFiltro;
     this.suporta = suporta;
     this.criarEfeito = criarEfeito;
@@ -198,6 +208,9 @@ export class Voz extends EventTarget {
     this.presentesVoz = null; // chaves públicas dos outros no canal, na última reconciliação (null = ainda não vi)
     this.saidasPendentes = new Map(); // autor -> timer do aviso de saída (cancelado se voltar a tempo)
     this.ultimoAviso = 0;
+    this.leituraPendente = new Set(); // autores que entraram e ainda vão ser lidos
+    this.timerLeitura = null;
+    this.ultimaLeitura = new Map(); // autor -> quando o nome foi lido pela última vez (ms)
     this.aoMudarSala = () => this.reconciliar();
     this.aoReceberMidia = (ev) => this.receberMidia(ev.detail);
   }
@@ -311,6 +324,7 @@ export class Voz extends EventTarget {
     this.aplicarMudo();
     this.anunciar(); // dispara 'mudou' na sala -> reconciliar()
     this.tocarAviso('entrou');
+    if (this.lerNomesVoz) this.leitor.preparar();
     this.baixarSons();
     this.mudou();
   }
@@ -321,6 +335,9 @@ export class Voz extends EventTarget {
     if (aviso) this.avisarMinhaSaida();
     for (const timer of this.saidasPendentes.values()) clearTimeout(timer);
     this.saidasPendentes.clear();
+    this.cancelarLeitura();
+    this.leitor.calar();
+    this.ultimaLeitura.clear();
     this.presentesVoz = null;
     const sala = this.sala;
     sala.removeEventListener('mudou', this.aoMudarSala);
@@ -789,6 +806,21 @@ export class Voz extends EventTarget {
     this.mudou();
   }
 
+  /** Leio em voz alta o nome de quem entra no canal de voz? */
+  get lerNomesVoz() {
+    return this.pref('lerNomesVoz') !== false;
+  }
+
+  async definirLerNomesVoz(ligado) {
+    await this.app.config.definir({ lerNomesVoz: !!ligado });
+    if (ligado) this.leitor.preparar();
+    else {
+      this.cancelarLeitura();
+      this.leitor.calar();
+    }
+    this.mudou();
+  }
+
   /**
    * Compara quem está no canal com a última vez, pela chave pública (uma reconexão pode trocar o peerId,
    * e a mesma pessoa em dois aparelhos conta uma vez só). A primeira vez só registra quem já estava.
@@ -802,14 +834,14 @@ export class Voz extends EventTarget {
     this.presentesVoz = agora;
     if (!antes) return;
 
-    let entrou = false;
+    const entraram = [];
     for (const autor of agora) {
       if (antes.has(autor)) continue;
       const pendente = this.saidasPendentes.get(autor);
       if (pendente) {
         clearTimeout(pendente); // voltou a tempo: nem saída nem entrada
         this.saidasPendentes.delete(autor);
-      } else entrou = true;
+      } else entraram.push(autor);
     }
     for (const autor of antes) {
       if (agora.has(autor) || this.saidasPendentes.has(autor)) continue;
@@ -819,7 +851,44 @@ export class Voz extends EventTarget {
       }, TOLERANCIA_SAIDA_MS);
       this.saidasPendentes.set(autor, timer);
     }
-    if (entrou) this.tocarAviso('entrou');
+    if (entraram.length) {
+      this.tocarAviso('entrou');
+      this.agendarLeitura(entraram);
+    }
+  }
+
+  /** Junta quem entrou na janela de leitura; ao fim dela, lê os nomes numa frase só. */
+  agendarLeitura(autores, agora = Date.now()) {
+    if (!this.lerNomesVoz || this.surdo) return;
+    for (const autor of autores) {
+      if (agora - (this.ultimaLeitura.get(autor) ?? -Infinity) < REPETICAO_LEITURA_MS) continue;
+      this.leituraPendente.add(autor);
+    }
+    if (this.leituraPendente.size && !this.timerLeitura) {
+      this.timerLeitura = setTimeout(() => this.lerEntradas(), JANELA_LEITURA_MS);
+    }
+  }
+
+  /** Lê quem entrou e continua no canal (quem saiu dentro da janela não é lido). */
+  lerEntradas(agora = Date.now()) {
+    this.timerLeitura = null;
+    const autores = [...this.leituraPendente].filter((a) => this.presentesVoz?.has(a));
+    this.leituraPendente.clear();
+    if (!autores.length || !this.atual || this.surdo || !this.lerNomesVoz) return false;
+    for (const autor of autores) this.ultimaLeitura.set(autor, agora);
+    return this.leitor.falar(fraseEntrada(autores.map((a) => this.nomeNaVoz(a))), { volume: this.volumeSons });
+  }
+
+  cancelarLeitura() {
+    clearTimeout(this.timerLeitura);
+    this.timerLeitura = null;
+    this.leituraPendente.clear();
+  }
+
+  /** Apelido de alguém no grupo da chamada (ou do contato); null se não souber (lê "Alguém", nunca a chave). */
+  nomeNaVoz(autor) {
+    const membro = this.app.grupos?.get(this.atual?.grupo)?.estado?.membros?.get(autor);
+    return membro?.nome ?? this.app.contatos?.registro?.(autor)?.nome ?? null;
   }
 
   /** Toca o aviso de entrada ou saída ('entrou' | 'saiu') na chamada. Ensurdecido, não toca. */
@@ -969,6 +1038,10 @@ export class Voz extends EventTarget {
   /** Ensurdecer também silencia o microfone (como no Discord). */
   alternarSurdo() {
     this.surdo = !this.surdo;
+    if (this.surdo) {
+      this.cancelarLeitura();
+      this.leitor.calar();
+    }
     this.aplicarAudio();
     this.aplicarMudo();
     if (this.atual) this.anunciar(); // os outros veem o ícone de ensurdecido
