@@ -51,6 +51,10 @@ class RedeContatosFalsa extends EventTarget {
     return [...this.ligados].some((r) => r.eu === pub);
   }
 
+  conectados() {
+    return [...new Set([...this.ligados].map((r) => r.eu))];
+  }
+
   mandar(pub, d) {
     for (const r of this.ligados) {
       if (r.eu !== pub) continue;
@@ -100,6 +104,7 @@ export const redeContatosMuda = (o) => {
     liberar() {},
     esquecer() {},
     conectado: () => false,
+    conectados: () => [],
     mandar() {},
     discar: async () => false,
     canal: () => null,

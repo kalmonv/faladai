@@ -28,10 +28,10 @@ const urls = shallowReactive(new Map());
 const tentativas = new Map(); // hash -> quando tentou baixar (para não insistir a cada redesenho)
 
 /**
- * URL da foto (ou null, e começa a buscar). Do banco local ou baixada de quem estiver online,
- * conferida pelo hash como qualquer anexo.
+ * URL da foto (ou null, e começa a buscar). Do banco local, baixada de quem estiver online no grupo
+ * (conferida pelo hash como qualquer anexo) ou, sem grupo, pedida ao próprio `pub` pela conexão de contato.
  */
-export function urlDaFoto(app, grupoId, foto) {
+export function urlDaFoto(app, grupoId, foto, pub = null) {
   if (!foto) return null;
   if (urls.get(foto.hash)) return urls.get(foto.hash);
   const ultima = tentativas.get(foto.hash);
@@ -39,7 +39,9 @@ export function urlDaFoto(app, grupoId, foto) {
   tentativas.set(foto.hash, Date.now());
   (async () => {
     const local = await app.arquivoLocal(foto.hash);
-    const blob = local?.blob ?? (grupoId ? await app.obterArquivo(grupoId, { ...foto, nome: 'foto-perfil' }) : null);
+    let blob = local?.blob ?? null;
+    if (!blob && grupoId) blob = await app.obterArquivo(grupoId, { ...foto, nome: 'foto-perfil' }).catch(() => null);
+    if (!blob && pub) blob = await app.contatos?.baixarFoto(pub, foto);
     if (blob) urls.set(foto.hash, URL.createObjectURL(blob));
   })().catch(() => {});
   return null;

@@ -4,7 +4,7 @@
 // Busca no grupo e mensagens fixadas abrem painéis sob o cabeçalho.
 import { computed, ref, watch } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
-import { nav, paineis } from '../estado-ui.js';
+import { nav, paineis, abrirPerfil } from '../estado-ui.js';
 import { membrosPorStatus } from '../../core/estado.js';
 import Palco from './Palco.vue';
 import ListaMensagens from './ListaMensagens.vue';
@@ -54,7 +54,7 @@ function aoSoltar(ev) {
         <template v-if="g?.dm">
           <!-- Conversa direta: o nome da pessoa no lugar de canal e grupo -->
           <span class="icon-[lucide--at-sign] flex-none text-texto-fraco"></span>
-          <span class="truncate font-semibold">{{ g.nome }}</span>
+          <button type="button" class="truncate font-semibold hover:underline" title="Ver perfil" @click="abrirPerfil(g.dm, { grupo: g.id })">{{ g.nome }}</button>
         </template>
         <template v-else>
           <span v-if="canal" class="icon-[lucide--hash] flex-none text-texto-fraco"></span>

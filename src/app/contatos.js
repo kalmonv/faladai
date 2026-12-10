@@ -12,13 +12,21 @@
 // Mensagens de controle, depois da prova de identidade:
 //   { t: 'c-pedido', nome, segredo }    de quem está em 'enviado'
 //   { t: 'c-ola', nome, segredo, dm }   de quem já aceitou; dm = id da conversa (ou null)
+//   { t: 'c-perfil', nome, foto }       perfil público, para quem ainda não tem grupo em comum (cartão de perfil)
+//   { t: 'c-foto-pedir', hash }         pede a foto de perfil...
+//   { t: 'c-foto', hash, mime, dados }  ...e ela vem (base64url), conferida pelo hash. Só a foto atual, nada mais.
 // Pedido cruzado (os dois adicionaram o cartão um do outro) vira aceito na hora.
+//
+// Pedido pelo grupo: sem o cartão da pessoa, mando o MEU pela sala de um grupo em comum ({ t: 'contato' },
+// net/sala.js), e fico em 'enviado' sem segredo. Se ela aceitar, ela liga para mim.
 //
 // A conversa é um grupo de 2 (log, anexos e chamada como num grupo), criado por quem tem a MENOR chave
 // pública, para os dois não criarem uma cada um. O outro é promovido a admin (fica aceito) e recebe o id
 // pelo c-ola. O tráfego dela passa pela conexão do contato (CanalContato), não por uma sala no tracker.
 
-import { aleatorio } from '../core/bytes.js';
+import { aleatorio, b64url, fromB64url } from '../core/bytes.js';
+import { hashDe } from '../core/hashArquivo.js';
+import { MAX_FOTO } from '../core/estado.js';
 import { RedeContatos } from '../net/contatos.js';
 import { opcoesRede } from '../net/rede.js';
 
@@ -30,7 +38,15 @@ const MAX_NOME = 32;
 const ESPERA_MIN_MS = 15_000;
 const ESPERA_MAX_MS = 5 * 60_000;
 
+const MIMES_FOTO = ['image/webp', 'image/png', 'image/jpeg'];
+const ESPERA_FOTO_MS = 15_000;
+
 const nomeValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_NOME;
+/** Metadados de foto de perfil válidos ({ hash, mime, tamanho }) ou null. */
+const fotoValida = (f) =>
+  f && HASH_RE.test(f.hash ?? '') && MIMES_FOTO.includes(f.mime) && Number.isInteger(f.tamanho) && f.tamanho > 0 && f.tamanho <= MAX_FOTO
+    ? { hash: f.hash, mime: f.mime, tamanho: f.tamanho }
+    : null;
 
 /** Lê um cartão (ou link #contato=) e devolve { pub, segredo }, ou null. */
 export function lerCartao(texto) {
@@ -53,6 +69,9 @@ export class Contatos extends EventTarget {
     this.rede = null;
     this.timers = new Map(); // pub -> { timer, espera }
     this.filas = new Map(); // pub -> Promise: o que mexe num contato roda em ordem, um de cada vez
+    this.perfis = new Map(); // pub -> { nome, foto }: perfil que a pessoa mandou pela conexão (c-perfil)
+    this.previas = new Map(); // pub -> segredo: cartões abertos para ver o perfil antes de adicionar
+    this.fotos = new Map(); // hash -> { resolve, timer }: fotos pedidas pela conexão
     this.destruido = false;
   }
 
@@ -113,6 +132,11 @@ export class Contatos extends EventTarget {
   destruir() {
     this.destruido = true;
     this.pararDiscagens();
+    for (const f of this.fotos.values()) {
+      clearTimeout(f.timer);
+      f.resolve(null);
+    }
+    this.fotos.clear();
     this.rede?.destruir();
   }
 
@@ -187,6 +211,16 @@ export class Contatos extends EventTarget {
     this.rede?.esquecer(pub);
   }
 
+  /** Desiste de um pedido que eu mandei (ele ainda não aceitou): esquece a pessoa, sem bloquear. */
+  async cancelar(pub) {
+    if (this.registros.get(pub)?.status !== 'enviado') return;
+    this.registros.delete(pub);
+    await this.db.contatos.delete(pub);
+    this.pararDiscagem(pub);
+    this.rede?.esquecer(pub);
+    this.mudou();
+  }
+
   /** Remove o contato e apaga a conversa com ele deste aparelho. */
   async remover(pub) {
     const r = this.registros.get(pub);
@@ -238,12 +272,23 @@ export class Contatos extends EventTarget {
 
   aoIdentificar(pub) {
     const r = this.registros.get(pub);
+    if (r?.status === 'recusado') return this.rede?.esquecer(pub);
+    // Meu perfil público vai para quem está do outro lado (ele tem o meu cartão, ou eu o dele).
+    this.mandarPerfil(pub);
     if (r?.status === 'aceito') this.mandarOla(pub);
     else if (r?.status === 'enviado') this.mandarPedido(pub);
-    else if (r?.status === 'recusado') this.rede?.esquecer(pub);
     // Desconhecido ou 'recebido': espero ele dizer algo (pedido).
     this.pararDiscagem(pub);
     this.mudou();
+  }
+
+  mandarPerfil(pub) {
+    this.rede?.mandar(pub, { t: 'c-perfil', nome: this.app.nome, foto: this.app.foto ?? null });
+  }
+
+  /** Meu nome ou foto mudou: avisa quem está conectado agora (os outros recebem ao conectar). */
+  anunciarPerfil() {
+    for (const pub of this.rede?.conectados() ?? []) if (this.registros.get(pub)?.status !== 'recusado') this.mandarPerfil(pub);
   }
 
   mandarPedido(pub) {
@@ -256,6 +301,10 @@ export class Contatos extends EventTarget {
   }
 
   async aoReceber(pub, d) {
+    if (this.registros.get(pub)?.status === 'recusado') return;
+    if (d.t === 'c-perfil') return this.aoReceberPerfil(pub, d);
+    if (d.t === 'c-foto-pedir') return this.servirFoto(pub, d.hash);
+    if (d.t === 'c-foto') return this.aoReceberFoto(d);
     if (d.t !== 'c-pedido' && d.t !== 'c-ola') return;
     if (!HASH_RE.test(d.segredo ?? '')) return;
     const nome = nomeValido(d.nome) ? d.nome.trim() : null;
@@ -304,6 +353,137 @@ export class Contatos extends EventTarget {
     }
     await this.garantirConversa(pub);
     this.mudou();
+  }
+
+  // ---------- perfil (cartão de perfil de quem ainda não tem grupo em comum) ----------
+
+  async aoReceberPerfil(pub, d) {
+    const perfil = { nome: nomeValido(d.nome) ? d.nome.trim() : null, foto: fotoValida(d.foto) };
+    this.perfis.set(pub, perfil);
+    const r = this.registros.get(pub);
+    if (r && (r.nome !== (perfil.nome ?? r.nome) || r.foto?.hash !== perfil.foto?.hash)) {
+      await this.salvar({ ...r, nome: perfil.nome ?? r.nome, foto: perfil.foto });
+    }
+    this.mudou();
+  }
+
+  /** Só a minha foto atual: o pedido não serve para baixar outros arquivos deste aparelho. */
+  async servirFoto(pub, hash) {
+    const minha = this.app.foto;
+    if (!minha || hash !== minha.hash) return;
+    const arq = await this.app.arquivoLocal(hash);
+    if (!arq?.blob) return;
+    const dados = b64url(new Uint8Array(await arq.blob.arrayBuffer()));
+    this.rede?.mandar(pub, { t: 'c-foto', hash, mime: minha.mime, dados });
+  }
+
+  async aoReceberFoto(d) {
+    const espera = this.fotos.get(d.hash);
+    if (!espera || typeof d.dados !== 'string' || d.dados.length > MAX_FOTO * 2 || !MIMES_FOTO.includes(d.mime)) return;
+    let blob;
+    try {
+      blob = new Blob([fromB64url(d.dados)], { type: d.mime });
+    } catch {
+      return;
+    }
+    if (blob.size > MAX_FOTO || (await hashDe(blob)) !== d.hash) return; // não confere: continua esperando outra
+    await this.db.arquivos.put({ hash: d.hash, blob, mime: d.mime, nome: 'foto-perfil', origem: 'baixado' });
+    clearTimeout(espera.timer);
+    this.fotos.delete(d.hash);
+    espera.resolve(blob);
+  }
+
+  /** Baixa a foto de `pub` pela conexão com ele (se houver). Resolve com o Blob ou null. */
+  baixarFoto(pub, foto) {
+    if (!fotoValida(foto) || !this.rede?.conectado(pub)) return Promise.resolve(null);
+    const existente = this.fotos.get(foto.hash);
+    if (existente) return existente.promessa;
+    let resolve;
+    const promessa = new Promise((r) => (resolve = r));
+    const timer = setTimeout(() => {
+      this.fotos.delete(foto.hash);
+      resolve(null);
+    }, ESPERA_FOTO_MS);
+    timer.unref?.();
+    this.fotos.set(foto.hash, { resolve, timer, promessa });
+    this.rede.mandar(pub, { t: 'c-foto-pedir', hash: foto.hash });
+    return promessa;
+  }
+
+  /** O que sei do perfil de `pub` pelos contatos: o que ele mandou, ou o que ficou guardado no registro. */
+  perfilVisto(pub) {
+    const p = this.perfis.get(pub);
+    const r = this.registros.get(pub);
+    return { nome: p?.nome ?? r?.nome ?? null, foto: p?.foto ?? r?.foto ?? null };
+  }
+
+  // ---------- prévia do cartão e pedido pelo grupo ----------
+
+  /**
+   * Abre um cartão só para ver o perfil (antes de adicionar): conecta, se der, para receber o c-perfil.
+   * Devolve { pub, segredo }.
+   */
+  previa(texto) {
+    const c = lerCartao(texto);
+    if (!c) throw new Error('Cartão de contato inválido');
+    if (c.pub !== this.app.eu) {
+      this.previas.set(c.pub, c.segredo);
+      if (!this.rede?.conectado(c.pub) && this.registros.get(c.pub)?.status !== 'recusado') {
+        this.app.emSegundoPlano(() => this.rede?.discar(c.pub, c.segredo));
+      }
+    }
+    return c;
+  }
+
+  /** Fechou a prévia sem adicionar: a conexão aberta só para ela cai. */
+  fecharPrevia(pub) {
+    if (!this.previas.delete(pub)) return;
+    if (!this.registros.has(pub)) this.rede?.esquecer(pub);
+  }
+
+  /**
+   * Adicionar alguém de um grupo em comum, sem o cartão dele: mando o meu pela sala do grupo (ele precisa
+   * estar online lá). Se ele já tinha me pedido, é aceitar.
+   */
+  pedirPorGrupo(pub) {
+    return this.emOrdem(pub, async () => {
+      if (pub === this.app.eu) throw new Error('Esse é você');
+      const r = this.registros.get(pub);
+      if (r?.status === 'aceito') return;
+      if (r?.status === 'recebido') return this.aceitarJa(pub);
+      const n = this.app.mandarNosGrupos(pub, { t: 'contato', segredo: this.segredo, nome: this.app.nome });
+      // Sem ninguém online, ainda dá se eu já tiver o cartão dela (de antes): ligo e mando o pedido.
+      if (!n && !HASH_RE.test(r?.segredo ?? '')) throw new Error('Para mandar o pedido, a pessoa precisa estar online num grupo em comum.');
+      const visto = this.perfilVisto(pub);
+      await this.salvar({
+        pub, nome: r?.nome ?? visto.nome ?? this.app.nomeContato(pub), segredo: r?.segredo ?? null, status: 'enviado', dm: null,
+        desde: Date.now(), ...(visto.foto && { foto: visto.foto }),
+      });
+      if (this.deveDiscar(this.registros.get(pub))) this.discarJa(pub);
+      this.mudou();
+    });
+  }
+
+  /** Pedido que chegou pela sala de um grupo, com o cartão de quem pede. */
+  pedidoPorGrupo(pub, segredo, nome) {
+    return this.emOrdem(pub, async () => {
+      if (pub === this.app.eu || !HASH_RE.test(segredo ?? '')) return;
+      const r = this.registros.get(pub);
+      if (r?.status === 'recusado') return;
+      const base = { ...(r ?? { pub, status: null, dm: null, desde: Date.now() }), segredo, nome: (nomeValido(nome) && nome.trim()) || r?.nome || null };
+      if (r?.status === 'enviado') {
+        // Pedido cruzado.
+        await this.salvar(base);
+        return this.aceitarJa(pub);
+      }
+      if (r?.status === 'aceito') {
+        await this.salvar(base); // ele perdeu o estado: ligo para ele, e o c-ola resolve
+        return this.discarJa(pub);
+      }
+      await this.salvar({ ...base, status: 'recebido' });
+      if (!r) this.dispatchEvent(new CustomEvent('pedido', { detail: { pub, nome: base.nome } }));
+      this.mudou();
+    });
   }
 
   /** Contato aceito sem conversa: quem tem a menor chave cria e avisa o outro. */

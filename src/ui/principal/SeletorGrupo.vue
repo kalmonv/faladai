@@ -5,7 +5,8 @@
 // Substitui a antiga coluna de ícones de grupos.
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
-import { nav, pedirTexto, selecionar, adicionarContato, copiarCartao } from '../estado-ui.js';
+import { nav, pedirTexto, selecionar, adicionarContato, copiarCartao, abrirPerfil } from '../estado-ui.js';
+import Avatar from '../comum/Avatar.vue';
 import { agir, corDe, iniciais } from '../util.js';
 import { curta } from '../../core/identidade.js';
 
@@ -154,8 +155,11 @@ const quadro = 'grid flex-none place-items-center font-semibold text-white';
       <template v-if="pedidos.length">
         <div class="popup-titulo text-alerta!">Pedidos de contato</div>
         <div v-for="r in pedidos" :key="r.pub" class="popup-item cursor-default text-sm" role="group" :aria-label="`Pedido de ${r.nome}`" :title="r.pub">
-          <span :class="quadro" class="size-6 rounded-md text-[10px]" :style="{ background: corDe(r.pub) }">{{ iniciais(r.nome) }}</span>
-          <span class="min-w-0 flex-1 truncate">{{ r.nome }}</span>
+          <!-- Foto e nome abrem o cartão de perfil de quem pediu -->
+          <button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-left" title="Ver perfil" @click="(aberto = false), abrirPerfil(r.pub)">
+            <Avatar :pub="r.pub" :nome="r.nome" :foto="r.foto ?? null" tamanho="size-6 text-[10px]" sem-anel />
+            <span class="min-w-0 flex-1 truncate hover:underline">{{ r.nome }}</span>
+          </button>
           <button type="button" class="mini rounded-lg hover:bg-fundo-4 toque:px-2 toque:py-1.5" title="Aceitar" @click="aceitar(r)">
             <span class="icon-[lucide--check]"></span>
           </button>

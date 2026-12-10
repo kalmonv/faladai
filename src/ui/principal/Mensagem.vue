@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import { usarApp } from '../contexto.js';
-import { abrirSeletorEmoji, irParaMensagem, msgAtiva, pedirTexto, responder, tela } from '../estado-ui.js';
+import { abrirPerfil, abrirSeletorEmoji, irParaMensagem, msgAtiva, pedirTexto, responder, tela } from '../estado-ui.js';
 import { ehAdmin } from '../../core/estado.js';
 import { mencionaA, textoSimples, paraEdicao, deEdicao } from '../../core/mencoes.js';
 import TextoFormatado from '../comum/TextoFormatado.vue';
@@ -90,13 +90,15 @@ const apagar = () => {
   >
     <div class="flex gap-2.5" :class="minha && 'flex-row-reverse'">
       <template v-if="!minha">
-        <Avatar v-if="!agrupada" :pub="m.autor" :nome="nome(m.autor)" :grupo="g.id" tamanho="size-9 text-sm" />
+        <button v-if="!agrupada" type="button" class="h-fit flex-none rounded-full" :title="`Perfil de ${nome(m.autor)}`" @click.stop="abrirPerfil(m.autor, { grupo: g.id })">
+          <Avatar :pub="m.autor" :nome="nome(m.autor)" :grupo="g.id" tamanho="size-9 text-sm" />
+        </button>
         <div v-else class="w-9 flex-none" />
       </template>
 
       <div class="flex max-w-[min(85%,640px)] min-w-0 flex-col gap-1 md:max-w-[min(75%,640px)]" :class="minha ? 'items-end' : 'items-start'">
         <div v-if="!agrupada" class="flex items-baseline gap-2 px-1">
-          <strong v-if="!minha" class="text-sm font-semibold">{{ nome(m.autor) }}</strong>
+          <button v-if="!minha" type="button" class="text-sm font-semibold hover:underline" @click.stop="abrirPerfil(m.autor, { grupo: g.id })">{{ nome(m.autor) }}</button>
           <span class="text-[11px] text-texto-fraco">{{ hora(m.hlc) }}</span>
           <span v-if="m.fixada" class="icon-[lucide--pin] text-xs text-texto-fraco" title="Mensagem fixada"></span>
         </div>

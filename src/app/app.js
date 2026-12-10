@@ -48,6 +48,7 @@ const FOTOGRAFIA_MIN = 500;
 const FOTOGRAFIA_ESPERA_MS = 20_000;
 // Depois de revogar o convite, o segredo antigo continua aberto (só para membros) por este tempo.
 const SEGREDO_ANTIGO_MS = 30 * 24 * 3600_000;
+const HASH_RE_CARTAO = /^[A-Za-z0-9_-]{43}$/;
 
 export class App extends EventTarget {
   /**
@@ -218,8 +219,9 @@ export class App extends EventTarget {
     return { nome: this.nome, ...(this.foto && { foto: this.foto }), ...(this.ehNo && { no: true }) };
   }
 
-  /** Publica o perfil em todos os grupos em que sou membro aceito. */
+  /** Publica o perfil em todos os grupos em que sou membro aceito (e avisa os contatos conectados). */
   async publicarPerfil() {
+    this.contatos?.anunciarPerfil();
     for (const g of this.grupos.values()) {
       if (!g.precisaSync && g.meuStatus === 'aceito') await this.publicar(g.id, 'perfil.definir', this.dadosPerfil());
     }
@@ -600,6 +602,10 @@ export class App extends EventTarget {
     sala.addEventListener('resumo', (ev) => this.aoReceberResumo(g, ev.detail.r, ev.detail.autor));
     if (!extra.soMembros) sala.addEventListener('expulsoVoz', (ev) => this.aoExpulsarVoz(g, ev.detail));
     if (!extra.soMembros) sala.addEventListener('som', (ev) => this.aoReceberSom(g, ev.detail));
+    sala.addEventListener('contato', (ev) => {
+      const { autor, segredo, nome } = ev.detail;
+      this.emSegundoPlano(() => this.contatos?.pedidoPorGrupo(autor, segredo, nome));
+    });
     sala.iniciar().catch((err) => console.warn('[app] sala', err));
     return sala;
   }
@@ -1280,6 +1286,45 @@ export class App extends EventTarget {
   /** Nome de um contato: o apelido publicado na conversa, o do pedido de contato, ou a chave curta. */
   nomeContato(pub, estado = null) {
     return (estado?.pronto && estado.membros.get(pub)?.nome) || this.contatos?.registro(pub)?.nome || curta(pub);
+  }
+
+  /**
+   * Tudo o que se sabe do perfil de alguém, para o cartão de perfil: nome e foto (do grupo indicado, de
+   * outro grupo em comum, ou do que a pessoa mandou pela conexão de contato), grupos em comum, se está
+   * online e a situação do contato.
+   */
+  perfilDe(pub, grupoId = null) {
+    const souEu = pub === this.eu;
+    const r = this.contatos?.registro(pub) ?? null;
+    const visto = this.contatos?.perfilVisto(pub) ?? { nome: null, foto: null };
+    const comuns = [...this.grupos.values()].filter(
+      (g) => !g.dm && g.estado.pronto && g.meuStatus === 'aceito' && statusDe(g.estado, pub) === 'aceito' && g.estado.membros.has(pub),
+    );
+    const daqui = this.grupos.get(grupoId);
+    const comFoto = [daqui, ...comuns, r?.dm && this.grupos.get(r.dm)].find((g) => g?.estado.membros.get(pub)?.nome);
+    const m = comFoto?.estado.membros.get(pub) ?? null;
+    const onlineNoGrupo = comuns.filter((g) => g.sala?.online.has(pub));
+    const status = r && r.status !== 'recusado' ? r.status : null;
+    return {
+      pub,
+      souEu,
+      nome: souEu ? this.nome : (m?.nome ?? visto.nome ?? curta(pub)),
+      foto: souEu ? this.foto : (m?.foto ?? visto.foto ?? null),
+      grupoFoto: comFoto?.id ?? null, // de onde baixar a foto (sem grupo: pela conexão de contato)
+      contato: status, // null | 'enviado' | 'recebido' | 'aceito'
+      dm: status === 'aceito' ? (r.dm ?? null) : null,
+      online: !souEu && (!!this.contatos?.conectado(pub) || onlineNoGrupo.length > 0),
+      // Pedido pelo grupo: só se ela estiver online num grupo em comum (ou se eu já tiver o cartão dela).
+      podePedir: !souEu && !!this.contatos && status !== 'aceito' && status !== 'enviado' && (onlineNoGrupo.length > 0 || HASH_RE_CARTAO.test(r?.segredo ?? '')),
+      grupos: comuns.map((g) => ({ id: g.id, nome: g.estado.nome })),
+    };
+  }
+
+  /** Manda `msg` direto para `pub` pelas salas dos grupos em comum em que ele está online. Devolve para quantas conexões. */
+  mandarNosGrupos(pub, msg) {
+    let n = 0;
+    for (const g of this.grupos.values()) if (!g.dm) n += g.sala?.paraAutor?.(pub, msg) ?? 0;
+    return n;
   }
 
   // ---------- conversas diretas ----------

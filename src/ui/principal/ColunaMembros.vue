@@ -5,6 +5,7 @@ import { computed } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { membrosPorStatus, podeModerar } from '../../core/estado.js';
 import { agir, nomeNoGrupo } from '../util.js';
+import { abrirPerfil } from '../estado-ui.js';
 import Avatar from '../comum/Avatar.vue';
 
 const props = defineProps({ g: { type: Object, default: null } });
@@ -117,18 +118,21 @@ async function mudarSons(ev) {
           :class="it.tipo === 'offline' ? 'opacity-40 hover:opacity-80' : ''"
           :title="it.mb.pub"
         >
-          <Avatar
-            :pub="it.mb.pub"
-            :nome="nome(it.mb.pub)"
-            :grupo="g.id"
-            :falante="chaveVoz.get(it.mb.pub) ?? null"
-            :status="it.tipo === 'online' ? app.statusDe(g.id, it.mb.pub) : null"
-            tamanho="size-8 text-xs"
-          />
-          <span class="reticencias flex-1">
-            {{ nome(it.mb.pub) }}
-            <span v-if="selo(it.mb)" :class="selo(it.mb)[0]" class="ml-0.5 text-xs text-alerta" :title="selo(it.mb)[1]"></span>
-          </span>
+          <!-- Foto e nome abrem o cartão de perfil -->
+          <button type="button" class="flex min-w-0 flex-1 items-center gap-2.5 text-left" @click="abrirPerfil(it.mb.pub, { grupo: g.id })">
+            <Avatar
+              :pub="it.mb.pub"
+              :nome="nome(it.mb.pub)"
+              :grupo="g.id"
+              :falante="chaveVoz.get(it.mb.pub) ?? null"
+              :status="it.tipo === 'online' ? app.statusDe(g.id, it.mb.pub) : null"
+              tamanho="size-8 text-xs"
+            />
+            <span class="reticencias flex-1">
+              {{ nome(it.mb.pub) }}
+              <span v-if="selo(it.mb)" :class="selo(it.mb)[0]" class="ml-0.5 text-xs text-alerta" :title="selo(it.mb)[1]"></span>
+            </span>
+          </button>
           <span
             v-if="it.mb.no"
             class="flex-none rounded-md border border-borda bg-fundo-3 px-1.5 text-[10px] font-bold text-texto-fraco"

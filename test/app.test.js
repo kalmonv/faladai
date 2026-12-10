@@ -114,6 +114,16 @@ class SalaFalsa extends EventTarget {
       if (v.podeModerar(this.eu, alvo)) v.dispatchEvent(new CustomEvent('expulsoVoz', { detail: { alvo, canal, por: this.eu } }));
     }
   }
+  /** Mensagem direta para um autor online (como `Sala.paraAutor`): só 'contato' é usada pelo App. */
+  paraAutor(autor, msg) {
+    let n = 0;
+    for (const v of this.vizinhos()) {
+      if (v.eu !== autor || msg.t !== 'contato') continue;
+      n++;
+      this.rede.rastrear(Promise.resolve().then(() => v.dispatchEvent(new CustomEvent('contato', { detail: { autor: this.eu, segredo: msg.segredo, nome: msg.nome } }))));
+    }
+    return n;
+  }
   get conectados() {
     return this.vizinhos().length;
   }
@@ -1166,6 +1176,75 @@ describe('Contatos e conversas diretas', () => {
     await expect(ana.contatos.adicionar('nada')).rejects.toThrow('inválido');
     await expect(ana.contatos.adicionar(ana.contatos.cartao())).rejects.toThrow('próprio');
     await expect(ana.entrarPorConvite(`#contato=${ana.contatos.cartao()}`)).rejects.toThrow('cartão de contato');
+  });
+
+  it('cartão de perfil: nome, foto, grupos em comum e situação do contato', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+
+    const p = ana.perfilDe(bia.eu, g);
+    expect(p).toMatchObject({ pub: bia.eu, souEu: false, nome: 'Bia', contato: null, dm: null, online: true, podePedir: true, grupoFoto: g });
+    expect(p.grupos).toEqual([{ id: g, nome: 'Turma' }]);
+    expect(ana.perfilDe(ana.eu)).toMatchObject({ souEu: true, nome: 'Ana', podePedir: false, online: false });
+  });
+
+  it('pedido pelo grupo: sem cartão, chega pela sala e vira conversa ao aceitar', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+
+    await bia.contatos.pedirPorGrupo(ana.eu);
+    await rede.ocioso();
+    expect(bia.contatos.registro(ana.eu)).toMatchObject({ status: 'enviado', segredo: null });
+    expect(ana.contatos.registro(bia.eu)).toMatchObject({ status: 'recebido', nome: 'Bia' });
+    expect(bia.perfilDe(ana.eu, g)).toMatchObject({ contato: 'enviado', podePedir: false });
+
+    await ana.contatos.aceitar(bia.eu);
+    await rede.ocioso();
+    expect(ana.contatos.registro(bia.eu).status).toBe('aceito');
+    expect(bia.contatos.registro(ana.eu)).toMatchObject({ status: 'aceito' });
+    const dm = ana.perfilDe(bia.eu).dm;
+    expect(dm).toBeTruthy();
+    expect(bia.perfilDe(ana.eu).dm).toBe(dm);
+  });
+
+  it('pedido pelo grupo: sem a pessoa online em grupo nenhum, avisa', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    await expect(bia.contatos.pedirPorGrupo(ana.eu)).rejects.toThrow('online');
+    expect(bia.contatos.registro(ana.eu)).toBeNull();
+  });
+
+  it('cancelar um pedido enviado: o registro some', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    await bia.contatos.adicionar(ana.contatos.cartao());
+    await rede.ocioso();
+    await bia.contatos.cancelar(ana.eu);
+    expect(bia.contatos.registro(ana.eu)).toBeNull();
+    expect(bia.perfilDe(ana.eu).contato).toBeNull();
+  });
+
+  it('prévia do cartão: o perfil chega sem adicionar e a conexão cai ao fechar', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const { pub } = bia.contatos.previa(ana.contatos.cartao());
+    await rede.ocioso();
+    expect(pub).toBe(ana.eu);
+    expect(bia.perfilDe(ana.eu)).toMatchObject({ nome: 'Ana', contato: null });
+    expect(bia.contatos.registro(ana.eu)).toBeNull();
+    expect(ana.contatos.registro(bia.eu)).toBeNull(); // a Ana não recebe pedido só por eu olhar
+    bia.contatos.fecharPrevia(ana.eu);
+    await rede.ocioso();
+    expect(bia.contatos.conectado(ana.eu)).toBe(false);
   });
 
   /** Ana "perde o aparelho": as conexões dela somem (a Bia continua online). */

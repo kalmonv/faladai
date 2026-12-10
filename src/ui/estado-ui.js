@@ -134,13 +134,22 @@ export async function copiarCartao(app) {
   }
 }
 
+/** Abre o cartão de perfil de quem mandou o cartão de contato: dá para ver antes de adicionar. */
 async function adicionarContatoPorCartao(app, texto) {
   if (!app.contatos) throw new Error('Conversas diretas não estão disponíveis aqui');
-  const pub = await app.contatos.adicionar(texto);
-  const r = app.contatos.registro(pub);
-  // Já é contato (ou o pedido dele já tinha chegado): abre a conversa, se existir.
-  if (r?.status === 'aceito' && r.dm) return selecionar(r.dm);
-  alert('Pedido de contato enviado. A conversa aparece quando a pessoa aceitar (ela precisa estar online).');
+  const { pub } = app.contatos.previa(texto);
+  if (pub === app.eu) throw new Error('Esse é o seu próprio cartão');
+  abrirPerfil(pub, { cartao: texto });
+}
+
+/**
+ * Cartão de perfil aberto: { pub, grupo (de onde veio o clique: nome e foto dali), cartao (texto do cartão de
+ * contato, na prévia antes de adicionar) } ou null.
+ */
+export const perfilAberto = shallowRef(null);
+
+export function abrirPerfil(pub, { grupo = null, cartao = null } = {}) {
+  if (pub) perfilAberto.value = { pub, grupo, cartao };
 }
 
 /** Pede o cartão (link ou código) e adiciona o contato. */

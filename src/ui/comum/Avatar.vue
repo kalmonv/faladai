@@ -11,6 +11,7 @@ const props = defineProps({
   pub: { type: String, default: '?' },
   nome: { type: String, default: null },
   grupo: { type: String, default: null }, // de onde vem a foto (estado do grupo) e de quem baixar
+  foto: { type: Object, default: undefined }, // a foto já conhecida (cartão de perfil, contatos); sem ela, a do grupo
   tamanho: { type: String, default: 'size-10 text-sm' },
   falante: { type: String, default: null }, // chave de voz ('eu' ou peerId)
   status: { type: String, default: null }, // 'online' | 'ausente' | 'ocupado' | null (sem bolinha)
@@ -33,8 +34,8 @@ const anel = computed(() =>
 );
 const foto = computed(() => {
   tick.value;
-  const f = props.pub === app.eu ? app.foto : app.grupos.get(props.grupo)?.estado.membros.get(props.pub)?.foto;
-  return urlDaFoto(app, props.grupo, f ?? null);
+  const f = props.pub === app.eu ? app.foto : props.foto !== undefined ? props.foto : app.grupos.get(props.grupo)?.estado.membros.get(props.pub)?.foto;
+  return urlDaFoto(app, props.grupo, f ?? null, props.pub);
 });
 
 const COR_STATUS = { online: 'bg-sucesso', ausente: 'bg-alerta', ocupado: 'bg-perigo' };

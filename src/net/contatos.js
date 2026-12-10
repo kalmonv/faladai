@@ -306,6 +306,11 @@ export class RedeContatos extends EventTarget {
     return !!this.porContato.get(pub)?.size;
   }
 
+  /** Chaves de quem está conectado e identificado agora. */
+  conectados() {
+    return [...this.porContato.keys()].filter((pub) => this.porContato.get(pub).size);
+  }
+
   /** Mensagem de controle ('c-*') para todas as conexões identificadas com `pub`. */
   mandar(pub, dados) {
     for (const peer of this.porContato.get(pub) ?? []) this.enviar(peer, dados);

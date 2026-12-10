@@ -10,6 +10,7 @@ import Configuracoes from './config/Configuracoes.vue';
 import DialogoTexto from './comum/DialogoTexto.vue';
 import SeletorEmoji from './comum/SeletorEmoji.vue';
 import MenuVoz from './comum/MenuVoz.vue';
+import CartaoPerfil from './comum/CartaoPerfil.vue';
 import FundoAurora from './comum/FundoAurora.vue';
 
 const { app } = usarApp();
@@ -46,4 +47,5 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', aoMudarHash));
   <DialogoTexto />
   <SeletorEmoji />
   <MenuVoz v-if="temIdentidade" />
+  <CartaoPerfil v-if="temIdentidade" />
 </template>

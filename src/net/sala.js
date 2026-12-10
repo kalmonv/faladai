@@ -7,6 +7,9 @@
 //                                   não consegue repassar a prova de outro: noutra conexão as fingerprints mudam.
 //   (O peerlink já garante, com o `secret`, que só quem tem o convite conecta e que não há intermediário.)
 //
+// Pedido de contato pelo grupo (só entre membros aceitos):
+//   { t: 'contato', segredo, nome }  — o cartão de quem pede; a sala só repassa (evento 'contato')
+//
 // Depois da prova (o que cada um recebe depende de core/acesso.js):
 //   { t: 'ola', voz, camera, tela, semMic, mudo, surdo, status, pedir? } — minha presença: voz e status
 //                                                    (pedir = responda com o seu "ola"; usado ao aceitar alguém já conectado)
@@ -344,7 +347,26 @@ export class Sala extends EventTarget {
       case 'pedir-arquivo':
         if (!a.completo) return msg.reply({ ok: false }).catch(() => {});
         return this.servirArquivo(peer, msg, d.hash);
+      case 'contato':
+        // Pedido de contato de um membro (com o cartão dele): quem aceitar liga para ele (app/contatos.js).
+        if (!a.completo || !HASH_RE.test(d.segredo ?? '')) return;
+        this.dispatchEvent(new CustomEvent('contato', {
+          detail: { autor: a.autor, segredo: d.segredo, nome: typeof d.nome === 'string' ? d.nome.slice(0, 32) : null },
+        }));
+        return;
     }
+  }
+
+  /** Manda direto para as conexões de `autor` (membro aceito) nesta sala. Devolve para quantas mandou. */
+  paraAutor(autor, msg) {
+    let n = 0;
+    for (const peer of this.pl?.peers.values() ?? []) {
+      const a = this.auth.get(peer.id);
+      if (a?.autor !== autor || !a.completo) continue;
+      this.enviar(peer, msg);
+      n++;
+    }
+    return n;
   }
 
   async enviarResumo(peer) {
