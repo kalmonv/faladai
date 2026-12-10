@@ -1,7 +1,10 @@
 // Efeitos de voz: o microfone (já com a supressão de ruído) passa por um pequeno grafo de Web Audio
 // antes de ser enviado. Quem ouve recebe só o áudio modificado; nada disso vai para o log ou a presença.
 //
-//   microfone -> supressor (supressor.js) -> [efeito] -> MediaStreamDestination -> envio aos peers
+//   microfone -> supressor (supressor.js) -> volume -> [efeito] -> limitador -> MediaStreamDestination -> envio aos peers
+//
+// O volume é o "volume do microfone" das configurações (ganho de software: 1 = normal). O limitador
+// segura os picos para o reforço não estourar (distorcer) quando a pessoa fala alto.
 //
 // A cadeia é montada uma vez por microfone e o efeito é trocado dentro dela (trocar()), sem mudar o
 // stream de saída: os envios continuam os mesmos e a troca é instantânea.
@@ -28,6 +31,11 @@ export const efeitoValido = (id) => (IDS_EFEITOS.includes(id) ? id : 'nenhum');
 export const usaTom = (id) => !!EFEITOS.find((e) => e.id === id)?.tom;
 
 export const NOME_PROCESSADOR_TOM = 'faladai-tom';
+
+export const GANHO_MIC_MIN = 0.5;
+export const GANHO_MIC_MAX = 4;
+/** Volume do microfone válido (número entre os limites; 1 = normal). */
+export const ganhoMicValido = (v) => (Number.isFinite(v) ? Math.min(GANHO_MIC_MAX, Math.max(GANHO_MIC_MIN, v)) : 1);
 export const semitons = (s) => 2 ** (s / 12);
 
 // ---------- peças ----------
@@ -210,29 +218,56 @@ export function suportaEfeito(id) {
   return !usaTom(id) || (typeof AudioWorkletNode !== 'undefined' && typeof AudioContext !== 'undefined');
 }
 
+/** Compressor rápido e forte logo abaixo de 0 dBFS: na prática, um limitador de picos. */
+function limitador(ctx) {
+  const c = ctx.createDynamicsCompressor();
+  c.threshold.value = -3;
+  c.knee.value = 0;
+  c.ratio.value = 20;
+  c.attack.value = 0.002;
+  c.release.value = 0.1;
+  return c;
+}
+
 /**
  * Monta a cadeia de efeito sobre `entrada` (o microfone já filtrado).
  * @param {AudioContext} ctx
  * @param {MediaStream} entrada
  * @param {string} efeito
- * @param {{ urlTom?: string }} [o] URL de tom.worklet.js (para os efeitos que mudam o tom)
- * @returns {Promise<{ stream: MediaStream, efeito: string, trocar(id: string): Promise<void>, destruir(): void }>}
+ * @param {{ urlTom?: string, ganho?: number }} [o] URL de tom.worklet.js (para os efeitos que mudam o tom)
+ *   e volume do microfone (1 = normal)
+ * @returns {Promise<{ stream: MediaStream, efeito: string, trocar(id: string): Promise<void>, definirGanho(v: number): void, destruir(): void }>}
  */
-export async function criarCadeiaEfeito(ctx, entrada, efeito, { urlTom } = {}) {
-  const fonte = ctx.createMediaStreamSource(entrada);
+export async function criarCadeiaEfeito(ctx, entrada, efeito, { urlTom, ganho: g = 1 } = {}) {
+  const origem = ctx.createMediaStreamSource(entrada);
+  const fonte = ganho(ctx, ganhoMicValido(g));
+  const limite = limitador(ctx);
   const destino = ctx.createMediaStreamDestination();
+  origem.connect(fonte);
+  limite.connect(destino);
   let atual = null;
+
+  const fechar = () => {
+    origem.disconnect();
+    fonte.disconnect();
+    limite.disconnect();
+    for (const t of destino.stream.getTracks()) t.stop();
+  };
 
   const cadeia = {
     stream: destino.stream,
     efeito: null,
+    /** Muda o volume do microfone na hora. */
+    definirGanho(v) {
+      fonte.gain.setTargetAtTime(ganhoMicValido(v), ctx.currentTime, 0.02);
+    },
     /** Troca o efeito sem mudar o stream de saída. Se falhar, o anterior continua. */
     async trocar(id) {
       const novo = efeitoValido(id);
       if (novo === cadeia.efeito) return;
       if (usaTom(novo)) await prepararTom(ctx, urlTom);
       const montado = MONTAR[novo](ctx);
-      montado.saida.connect(destino);
+      montado.saida.connect(limite);
       fonte.connect(montado.entrada);
       if (atual) {
         fonte.disconnect(atual.entrada);
@@ -242,18 +277,16 @@ export async function criarCadeiaEfeito(ctx, entrada, efeito, { urlTom } = {}) {
       cadeia.efeito = novo;
     },
     destruir() {
-      fonte.disconnect();
       if (atual) desmontar(atual);
       atual = null;
-      for (const t of destino.stream.getTracks()) t.stop();
+      fechar();
     },
   };
 
   try {
     await cadeia.trocar(efeito);
   } catch (err) {
-    fonte.disconnect();
-    for (const t of destino.stream.getTracks()) t.stop();
+    fechar();
     throw err;
   }
   return cadeia;

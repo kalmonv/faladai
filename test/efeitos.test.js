@@ -1,7 +1,18 @@
 // Efeitos de voz: o processador de tom (rodado fora do navegador) e a montagem/troca da cadeia.
 
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
-import { criarCadeiaEfeito, curvaDistorcao, efeitoValido, semitons, suportaEfeito, usaTom, EFEITOS } from '../src/app/efeitos.js';
+import {
+  criarCadeiaEfeito,
+  curvaDistorcao,
+  efeitoValido,
+  ganhoMicValido,
+  semitons,
+  suportaEfeito,
+  usaTom,
+  EFEITOS,
+  GANHO_MIC_MAX,
+  GANHO_MIC_MIN,
+} from '../src/app/efeitos.js';
 
 // ---------- processador de tom ----------
 
@@ -103,13 +114,16 @@ function ctxFalso() {
     nos.push(n);
     return n;
   };
-  const param = () => ({ value: 0 });
+  const param = () => ({ value: 0, setTargetAtTime: vi.fn() });
   const ctx = {
     nos,
     sampleRate: TAXA,
+    currentTime: 0,
     createMediaStreamSource: () => no('fonte'),
     createMediaStreamDestination: () => no('destino', { stream: { getTracks: () => [{ stop: vi.fn() }] } }),
     createGain: () => no('ganho', { gain: param() }),
+    createDynamicsCompressor: () =>
+      no('limitador', { threshold: param(), knee: param(), ratio: param(), attack: param(), release: param() }),
     createBiquadFilter: () => no('filtro', { frequency: param(), Q: param(), gain: param() }),
     createDelay: () => no('atraso', { delayTime: param() }),
     createWaveShaper: () => no('distorcao'),
@@ -123,11 +137,15 @@ function ctxFalso() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('cadeia de efeito', () => {
-  it('liga fonte -> efeito -> destino, e trocar mantém o stream de saída', async () => {
+  it('liga fonte -> volume -> efeito -> limitador -> destino, e trocar mantém o stream de saída', async () => {
     const ctx = ctxFalso();
     const cadeia = await criarCadeiaEfeito(ctx, {}, 'robo');
-    const fonte = ctx.nos.find((n) => n.tipo === 'fonte');
+    const origem = ctx.nos.find((n) => n.tipo === 'fonte');
+    const fonte = [...origem.saidas][0]; // o volume do microfone
+    const limite = ctx.nos.find((n) => n.tipo === 'limitador');
     const destino = ctx.nos.find((n) => n.tipo === 'destino');
+    expect(fonte.tipo).toBe('ganho');
+    expect(limite.saidas.has(destino)).toBe(true);
     const osc = ctx.nos.find((n) => n.tipo === 'oscilador');
     expect(cadeia.efeito).toBe('robo');
     expect(fonte.saidas.size).toBe(1);
@@ -140,10 +158,22 @@ describe('cadeia de efeito', () => {
     expect(fonte.saidas.size).toBe(1); // só o efeito novo
     expect(osc.stop).toHaveBeenCalled(); // o do robô foi desmontado
     expect(ctx.nos.some((n) => n.tipo === 'atraso' && n.saidas.size)).toBe(true);
-    expect([...ctx.nos].filter((n) => n.saidas.has(destino)).length).toBeGreaterThan(0);
+    expect([...ctx.nos].filter((n) => n.saidas.has(limite)).length).toBeGreaterThan(0);
 
     cadeia.destruir();
+    expect(origem.saidas.size).toBe(0);
     expect(fonte.saidas.size).toBe(0);
+  });
+
+  it('volume do microfone: começa no pedido, muda na hora e fica dentro dos limites', async () => {
+    const ctx = ctxFalso();
+    const cadeia = await criarCadeiaEfeito(ctx, {}, 'nenhum', { ganho: 2.5 });
+    const fonte = [...ctx.nos.find((n) => n.tipo === 'fonte').saidas][0];
+    expect(fonte.gain.value).toBe(2.5);
+    cadeia.definirGanho(10);
+    expect(fonte.gain.setTargetAtTime).toHaveBeenLastCalledWith(GANHO_MIC_MAX, 0, expect.any(Number));
+    expect(ganhoMicValido(0)).toBe(GANHO_MIC_MIN);
+    expect(ganhoMicValido('x')).toBe(1);
   });
 
   it('todos os efeitos sem tom montam sem erro', async () => {

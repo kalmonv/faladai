@@ -796,7 +796,7 @@ describe('Voz: efeito de voz', () => {
     getUserMedia.mockResolvedValue(streamFalso());
     await voz.entrar('g', 'sala');
 
-    expect(criar).toHaveBeenCalledWith(voz.ctx, filtro.criados[0].stream, 'robo');
+    expect(criar).toHaveBeenCalledWith(voz.ctx, filtro.criados[0].stream, 'robo', { ganho: 1 });
     expect(voz.local.audio).toBe(criadas[0].stream); // enviado: com efeito
     expect(sala.streams).toEqual([criadas[0].stream]);
     expect(voz.microfone.medido).toBe(filtro.criados[0].stream); // medido: só filtrado
@@ -891,7 +891,7 @@ describe('Voz: efeito de voz', () => {
 
     await voz.alternarOuvirMinhaVoz();
     expect(voz.ouvindoMinhaVoz).toBe(true);
-    expect(criar).toHaveBeenLastCalledWith(expect.anything(), previa, 'robo');
+    expect(criar).toHaveBeenLastCalledWith(expect.anything(), previa, 'robo', { ganho: 1 });
 
     await voz.definirEfeito('eco'); // a prévia acompanha a troca
     expect(criadas[0].trocar).toHaveBeenCalledWith('eco');
@@ -912,6 +912,37 @@ describe('Voz: efeito de voz', () => {
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     await voz.sair();
     expect(voz.ouvindoMinhaVoz).toBe(false);
+  });
+});
+
+describe('Voz: volume do microfone', () => {
+  it('volume salvo diferente de 100%: monta a cadeia mesmo sem efeito', async () => {
+    config.valores.ganhoMic = 2;
+    const { criar, criadas } = efeitoFalso();
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(criar).toHaveBeenCalledWith(voz.ctx, expect.anything(), 'nenhum', { ganho: 2 });
+    expect(voz.local.audio).toBe(criadas[0].stream);
+  });
+
+  it('mudar o volume na chamada: monta a cadeia na primeira vez, depois só ajusta o ganho', async () => {
+    const { criar, criadas } = efeitoFalso();
+    voz = new Voz(app(), { criarFiltro: filtroFalso().criar, suporta: () => true, criarEfeito: criar });
+    getUserMedia.mockResolvedValue(streamFalso());
+    await voz.entrar('g', 'sala');
+    expect(criar).not.toHaveBeenCalled();
+
+    await voz.definirGanhoMic(1.5);
+    expect(config.get('ganhoMic')).toBe(1.5);
+    expect(criar).toHaveBeenCalledWith(voz.ctx, expect.anything(), 'nenhum', { ganho: 1.5 });
+    expect(voz.local.audio).toBe(criadas[0].stream);
+
+    criadas[0].definirGanho = vi.fn();
+    await voz.definirGanhoMic(9); // limitado ao máximo
+    expect(criar).toHaveBeenCalledTimes(1);
+    expect(criadas[0].definirGanho).toHaveBeenCalledWith(4);
+    expect(getUserMedia).toHaveBeenCalledTimes(1); // sem pedir o microfone de novo
   });
 });
 

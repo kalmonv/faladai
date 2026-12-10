@@ -37,12 +37,15 @@ Botão **Voz** no painel de voz (menu com os efeitos) e bloco **Efeito de voz** 
 A escolha fica salva entre chamadas (`efeitoVoz` na config) — `src/app/efeitos.js`.
 
 ```
-microfone (eco/ganho do navegador) → supressor de ruído → medidor de volume → EFEITO → envio (Opus) → peers
+microfone (eco/ganho do navegador) → supressor de ruído → medidor de volume → VOLUME → EFEITO → LIMITADOR → envio (Opus) → peers
 ```
 
 - O efeito vem **depois** do supressor (a IA trataria a voz alterada como ruído) e o medidor lê o áudio
   **antes** dele (eco e reverberação não seguram a detecção de voz aberta).
-- Sem efeito, a cadeia nem é montada. Depois de montada, trocar de efeito não muda o stream enviado: a troca é
+- **Volume do microfone** (Configurações → Voz e vídeo → Dispositivos; `ganhoMic`, 50–400%): ganho de software
+  na entrada da cadeia, com um limitador (compressor rápido, −3 dBFS) na saída para o reforço não distorcer.
+  O medidor (detecção de voz e sensibilidade) lê o áudio antes do volume.
+- Sem efeito e com volume em 100%, a cadeia nem é montada. Depois de montada, trocar de efeito não muda o stream enviado: a troca é
   instantânea e não reabre o microfone.
 - Quem ouve recebe só o áudio modificado: nada vai para o log ou para a presença.
 

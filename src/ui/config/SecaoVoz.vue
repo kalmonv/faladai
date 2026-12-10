@@ -2,6 +2,7 @@
 import { usarApp, doApp } from '../contexto.js';
 import { agir } from '../util.js';
 import { NOME_MOTOR } from '../../app/voz.js';
+import { GANHO_MIC_MIN, GANHO_MIC_MAX } from '../../app/efeitos.js';
 import Bloco from '../comum/Bloco.vue';
 import Interruptor from '../comum/Interruptor.vue';
 import Dispositivos from './Dispositivos.vue';
@@ -21,6 +22,8 @@ const MOTORES = [
     descricao: 'Remove melhor ruídos que variam (teclado, vozes ao fundo) e preserva mais a voz. Baixa ~10 MB na primeira vez e usa bem mais CPU — prefira em computadores.',
   },
 ];
+
+const volumeMic = doApp(() => Math.round(v.ganhoMic * 100));
 
 const filtro = doApp(() => {
   const escolhido = NOME_MOTOR[v.motorRuido];
@@ -74,6 +77,24 @@ const filtro = doApp(() => {
   <SonsVoz />
   <Bloco titulo="Dispositivos">
     <Dispositivos />
+    <label class="block">
+      <span class="flex justify-between text-sm">
+        <span>Volume do microfone</span><span class="text-texto-fraco">{{ volumeMic }}%</span>
+      </span>
+      <input
+        type="range"
+        :min="GANHO_MIC_MIN * 100"
+        :max="GANHO_MIC_MAX * 100"
+        step="10"
+        :value="volumeMic"
+        class="mt-1 w-full accent-destaque"
+        @change="(ev) => agir(() => v.definirGanhoMic(Number(ev.target.value) / 100))"
+      />
+      <span class="ajuda block">
+        Aumenta (ou diminui) sua voz para os outros. Acima de 100% os picos são limitados para não distorcer, mas o
+        ruído de fundo também sobe.
+      </span>
+    </label>
   </Bloco>
   <ModoMic />
   <SensibilidadeMic />

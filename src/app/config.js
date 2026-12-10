@@ -14,6 +14,7 @@ export function padroes() {
     supressaoAvancada: !ehCelular(), // supressão por IA: ligada no desktop, desligada no celular (bateria/CPU)
     motorRuido: 'rnnoise', // 'rnnoise' (leve) | 'deepfilter' (DeepFilterNet3: melhor, ~10 MB e mais CPU)
     efeitoVoz: 'nenhum', // efeito de voz (app/efeitos.js): fica ligado entre chamadas
+    ganhoMic: 1, // volume do microfone (ganho de software, 0.5..4; 1 = normal)
     microfoneId: null, // deviceId (null = padrão do sistema)
     altoFalanteId: null,
     cameraId: null,

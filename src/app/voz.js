@@ -31,7 +31,7 @@
 
 // O supressor (e as URLs do .wasm, que só o Vite resolve) é carregado sob demanda: assim este módulo
 // também carrega fora do navegador (o nó sempre ligado, em Node, importa o App inteiro).
-import { criarCadeiaEfeito, efeitoValido, suportaEfeito } from './efeitos.js';
+import { criarCadeiaEfeito, efeitoValido, ganhoMicValido, suportaEfeito } from './efeitos.js';
 import { ganhoNormalizado } from './sons.js';
 import { MAX_SOM_MS } from '../core/estado.js';
 import { restricoesTela, modoTelaValido, PERFIS_TELA } from '../net/video.js';
@@ -76,8 +76,8 @@ export const MOTORES_RUIDO = ['rnnoise', 'deepfilter'];
 export const NOME_MOTOR = { rnnoise: 'RNNoise', deepfilter: 'DeepFilterNet3' };
 const criarFiltroPadrao = async (ctx, stream, motor) => (await import('./supressor.js')).criarFiltro(ctx, stream, motor);
 // A URL do worklet de tom (?url, só o Vite resolve) também é carregada sob demanda.
-const criarEfeitoPadrao = async (ctx, stream, efeito) =>
-  criarCadeiaEfeito(ctx, stream, efeito, { urlTom: (await import('./tom.worklet.js?url')).default });
+const criarEfeitoPadrao = async (ctx, stream, efeito, { ganho } = {}) =>
+  criarCadeiaEfeito(ctx, stream, efeito, { ganho, urlTom: (await import('./tom.worklet.js?url')).default });
 // Igual a suportaMotor() do supressor.js (repetido aqui para não importá-lo fora do navegador).
 function suportaPadrao(motor) {
   const base = typeof AudioWorkletNode !== 'undefined' && typeof WebAssembly === 'object';
@@ -152,7 +152,7 @@ export class Voz extends EventTarget {
    * @param {object} [o]
    * @param {(ctx: AudioContext, stream: MediaStream, motor: string) => Promise<{stream: MediaStream, destruir(): void}>} [o.criarFiltro]
    * @param {(motor: string) => boolean} [o.suporta]
-   * @param {(ctx: AudioContext, stream: MediaStream, efeito: string) => Promise<{stream: MediaStream, efeito: string, trocar(id: string): Promise<void>, destruir(): void}>} [o.criarEfeito]
+   * @param {(ctx: AudioContext, stream: MediaStream, efeito: string, o?: { ganho?: number }) => Promise<{stream: MediaStream, efeito: string, trocar(id: string): Promise<void>, definirGanho?(v: number): void, destruir(): void}>} [o.criarEfeito]
    * @param {(efeito: string) => boolean} [o.suportaEfeito]
    */
   constructor(app, { criarFiltro = criarFiltroPadrao, suporta = suportaPadrao, criarEfeito = criarEfeitoPadrao, suportaEfeito: suportaEf = suportaEfeito } = {}) {
@@ -220,6 +220,16 @@ export class Voz extends EventTarget {
   /** Efeito de voz escolhido ('nenhum', 'robo', ...). */
   get efeitoVoz() {
     return efeitoValido(this.pref('efeitoVoz'));
+  }
+
+  /** Volume do microfone (ganho de software antes do envio; 1 = normal). */
+  get ganhoMic() {
+    return ganhoMicValido(this.pref('ganhoMic'));
+  }
+
+  /** O microfone precisa passar pela cadeia de efeito (efeito escolhido ou volume fora do normal)? */
+  get precisaCadeia() {
+    return this.efeitoVoz !== 'nenhum' || this.ganhoMic !== 1;
   }
 
   /** O efeito que está de fato saindo agora (null fora de chamada ou sem microfone). */
@@ -408,9 +418,9 @@ export class Voz extends EventTarget {
     const medido = filtro ? filtro.stream : bruto;
     let efeito = null;
     this.erroEfeito = null;
-    if (this.efeitoVoz !== 'nenhum') {
+    if (this.precisaCadeia) {
       try {
-        efeito = await this.criarEfeito(this.ctx, medido, this.efeitoVoz);
+        efeito = await this.criarEfeito(this.ctx, medido, this.efeitoVoz, { ganho: this.ganhoMic });
       } catch (err) {
         // Sem o efeito, a chamada segue com a voz normal.
         console.warn('[voz] efeito indisponível', err);
@@ -474,22 +484,34 @@ export class Voz extends EventTarget {
     this.mudou();
   }
 
-  /** Leva o efeito escolhido ao microfone da chamada e à prévia, sem pedir o microfone de novo. */
+  /** Escolhe o volume do microfone (fica salvo). Na chamada e na prévia, aplica na hora. */
+  async definirGanhoMic(v) {
+    const mudaram = await this.app.config.definir({ ganhoMic: Math.round(ganhoMicValido(v) * 100) / 100 });
+    if (mudaram.length) await this.aplicarEfeito();
+    this.mudou();
+  }
+
+  /** Leva o efeito e o volume escolhidos ao microfone da chamada e à prévia, sem pedir o microfone de novo. */
   async aplicarEfeito() {
     const efeito = this.efeitoVoz;
-    if (this.escuta?.proprio) await this.escuta.proprio.cadeia.trocar(efeito);
+    const ganho = this.ganhoMic;
+    if (this.escuta?.proprio) {
+      await this.escuta.proprio.cadeia.trocar(efeito);
+      this.escuta.proprio.cadeia.definirGanho?.(ganho);
+    }
     const mic = this.microfone;
     if (!this.atual || !mic) return;
     if (mic.efeito) {
       await mic.efeito.trocar(efeito);
+      mic.efeito.definirGanho?.(ganho);
       this.erroEfeito = null;
       return;
     }
-    if (efeito === 'nenhum') {
+    if (!this.precisaCadeia) {
       this.erroEfeito = null;
       return;
     }
-    const cadeia = await this.criarEfeito(this.ctx, mic.medido, efeito);
+    const cadeia = await this.criarEfeito(this.ctx, mic.medido, efeito, { ganho });
     if (this.microfone !== mic) {
       // O microfone foi refeito enquanto a cadeia era montada (e já pegou o efeito novo).
       cadeia.destruir();
@@ -521,7 +543,7 @@ export class Voz extends EventTarget {
       let bruto = null;
       try {
         bruto = await pedirMicrofone({ ruidoNativo: true, deviceId: this.pref('microfoneId') });
-        const cadeia = await this.criarEfeito(ctx, bruto, this.efeitoVoz);
+        const cadeia = await this.criarEfeito(ctx, bruto, this.efeitoVoz, { ganho: this.ganhoMic });
         if (this.atual || this.escuta) throw Object.assign(new Error('cancelada'), { name: 'AbortError' });
         this.escuta = { fonte: null, proprio: { ctx, bruto, cadeia } };
         const saida = this.pref('altoFalanteId');
