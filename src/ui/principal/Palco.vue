@@ -161,16 +161,6 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       @dblclick="telaCheia"
     >
       <VideoStream v-if="q.stream" :stream="q.stream" :espelho="q.espelho" />
-      <!-- Com câmera não há Avatar: o balão do efeito sonoro vai no canto do quadro. -->
-      <span
-        v-if="q.stream && q.som"
-        :key="q.som.id"
-        class="pointer-events-none absolute top-2 right-2 grid min-w-8 animate-balao-som place-items-center rounded-full border border-som bg-black/70 px-1 text-lg leading-8 shadow"
-        aria-hidden="true"
-      >
-        <template v-if="q.som.emoji">{{ q.som.emoji }}</template>
-        <span v-else class="icon-[lucide--music] text-som"></span>
-      </span>
       <Avatar v-else-if="!q.tela" :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="aspect-square h-[55%] max-h-18 text-2xl" />
       <button
         v-else-if="!q.tela.assistindo"
@@ -185,6 +175,16 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       <div v-else class="flex flex-col items-center gap-1.5 text-sm text-white/70">
         <span class="icon-[lucide--loader-circle] animate-spin text-3xl"></span>Conectando…
       </div>
+      <!-- Fora da cadeia v-if acima (senão a quebra). Com câmera não há Avatar: o balão do efeito sonoro vai no canto do quadro. -->
+      <span
+        v-if="q.stream && q.som"
+        :key="q.som.id"
+        class="pointer-events-none absolute top-2 right-2 grid min-w-8 animate-balao-som place-items-center rounded-full border border-som bg-black/70 px-1 text-lg leading-8 shadow"
+        aria-hidden="true"
+      >
+        <template v-if="q.som.emoji">{{ q.som.emoji }}</template>
+        <span v-else class="icon-[lucide--music] text-som"></span>
+      </span>
       <button
         v-if="q.tela?.assistindo"
         type="button"
