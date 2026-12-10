@@ -14,8 +14,10 @@ const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
 const TIPOS_CANAL = ['texto', 'voz'];
 const MIMES_FOTO = ['image/webp', 'image/png', 'image/jpeg'];
 export const MAX_FOTO = 256 * 1024; // foto de perfil (já reduzida no aparelho de quem envia)
-// Fundo do cartão de perfil: a imagem vai como está (GIF animado inclusive), até 500 KB. SVG não.
-export const MAX_FUNDO = 500 * 1024;
+// Fundo do cartão de perfil: a imagem vai como está (GIF animado inclusive), até 1,5 MB. SVG não.
+// Só os metadados vão no log; a imagem é baixada sob demanda por quem abre o cartão.
+export const MAX_FUNDO = 1.5 * 1024 * 1024;
+export const TEXTO_MAX_FUNDO = '1,5 MB';
 export const MAX_DESCRICAO = 300;
 const MIME_FUNDO_RE = /^image\/(?!svg)[a-z0-9.+-]{1,50}$/;
 export const mimeFundoValido = (m) => typeof m === 'string' && MIME_FUNDO_RE.test(m);
@@ -36,7 +38,7 @@ const nomeValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.leng
 const textoValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_TEXTO;
 
 /** Foto de perfil: só metadados, como um anexo. null/ausente = sem foto. */
-function fotoValida(f) {
+export function fotoValida(f) {
   if (f === undefined || f === null) return null;
   if (!f || typeof f !== 'object' || !HASH_RE.test(f.hash ?? '')) return false;
   if (!MIMES_FOTO.includes(f.mime) || !Number.isInteger(f.tamanho) || f.tamanho <= 0 || f.tamanho > MAX_FOTO) return false;

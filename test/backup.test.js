@@ -10,8 +10,21 @@ describe('backup da identidade', () => {
     const codigo = await exportarBackup(dados);
     expect(inspecionarBackup(codigo).precisaSenha).toBe(false);
     expect(await importarBackup(codigo)).toEqual({
-      pub: 'PUB', priv: 'PRIV', nome: 'Ana', grupos: [{ id: ID, secret: 'B'.repeat(43) }], contato: null, contatos: [],
+      pub: 'PUB', priv: 'PRIV', nome: 'Ana', grupos: [{ id: ID, secret: 'B'.repeat(43) }], contato: null, contatos: [], perfil: {},
     });
+  });
+
+  it('leva a descrição e os metadados da foto e do fundo; descarta o que não confere', async () => {
+    const H = 'H'.repeat(43);
+    const codigo = await exportarBackup({
+      ...dados,
+      perfil: {
+        foto: { hash: H, mime: 'image/webp', tamanho: 1000, blob: 'x' },
+        fundo: { hash: H, mime: 'image/svg+xml', tamanho: 10 }, // SVG não
+        descricao: '  Oi  ',
+      },
+    });
+    expect((await importarBackup(codigo)).perfil).toEqual({ foto: { hash: H, mime: 'image/webp', tamanho: 1000 }, descricao: 'Oi' });
   });
 
   it('leva o cartão, os contatos e as conversas diretas; descarta o que não confere', async () => {

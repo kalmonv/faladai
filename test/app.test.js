@@ -1255,7 +1255,7 @@ describe('Contatos e conversas diretas', () => {
     const g = await ana.criarGrupo('Turma');
     await entrarAceito(rede, ana, bia, g);
 
-    const gif = new Blob([new Uint8Array(300 * 1024).fill(7)], { type: 'image/gif' });
+    const gif = new Blob([new Uint8Array(1.2 * 1024 * 1024).fill(7)], { type: 'image/gif' });
     await ana.definirFundo(gif);
     await ana.definirDescricao('  Oi, eu sou a Ana  ');
     await rede.ocioso();
@@ -1285,15 +1285,15 @@ describe('Contatos e conversas diretas', () => {
     expect(cris.perfilDe(ana.eu)).toMatchObject({ fundo: null, descricao: null });
   });
 
-  it('fundo: até 500 KB e só imagem (sem SVG); descrição até 300 caracteres', async () => {
+  it('fundo: até 1,5 MB e só imagem (sem SVG); descrição até 300 caracteres', async () => {
     const rede = new RedeFalsa();
     const ana = await pessoa(rede, 'Ana');
-    await expect(ana.definirFundo(new Blob([new Uint8Array(500 * 1024 + 1)], { type: 'image/png' }))).rejects.toThrow('500 KB');
+    await expect(ana.definirFundo(new Blob([new Uint8Array(1.5 * 1024 * 1024 + 1)], { type: 'image/gif' }))).rejects.toThrow('1,5 MB');
     await expect(ana.definirFundo(new Blob(['<svg/>'], { type: 'image/svg+xml' }))).rejects.toThrow('imagem');
     await expect(ana.definirFundo(new Blob(['x'], { type: 'video/mp4' }))).rejects.toThrow('imagem');
     await expect(ana.definirDescricao('x'.repeat(301))).rejects.toThrow('300');
-    await ana.definirFundo(new Blob([new Uint8Array(500 * 1024)], { type: 'image/avif' }));
-    expect(ana.fundo.tamanho).toBe(500 * 1024);
+    await ana.definirFundo(new Blob([new Uint8Array(1.5 * 1024 * 1024)], { type: 'image/gif' }));
+    expect(ana.fundo.tamanho).toBe(1.5 * 1024 * 1024);
   });
 
   /** Ana "perde o aparelho": as conexões dela somem (a Bia continua online). */
@@ -1360,6 +1360,62 @@ describe('Contatos e conversas diretas', () => {
     expect(recarregado.contatos.registro(bia.eu)).toMatchObject({ status: 'aceito', dm });
     expect(recarregado.grupo(dm).nome).toBe('Bia');
     expect(recarregado.grupo(dm).estado.mensagens.get('conversa').map((m) => m.texto)).toEqual(['guardada']);
+  });
+
+  /** Ana com foto, fundo e descrição, num grupo com a Bia (que já baixou as imagens). */
+  async function anaComPerfil() {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+    await ana.definirFoto(new Blob([new Uint8Array(2000).fill(1)], { type: 'image/webp' }));
+    await ana.definirFundo(new Blob([new Uint8Array(4000).fill(2)], { type: 'image/gif' }));
+    await ana.definirDescricao('Sobre a Ana');
+    await rede.ocioso();
+    await bia.obterArquivo(g, { ...ana.foto, nome: 'f' });
+    await bia.obterArquivo(g, { ...ana.fundo, nome: 'f' });
+    return { rede, ana, bia, g };
+  }
+
+  it('código da identidade: descrição volta; foto e fundo são buscados nos grupos e ficam como meus', async () => {
+    const { rede, ana, g } = await anaComPerfil();
+    const { foto, fundo } = ana;
+    const codigo = await ana.exportarIdentidade();
+    desligar(ana); // só a Bia tem as imagens
+
+    const perfil = `teste-perfil-${n++}`;
+    const novo = rede.app(perfil);
+    await novo.iniciar();
+    await novo.restaurarIdentidade(codigo);
+    const recarregado = rede.app(perfil);
+    await recarregado.iniciar();
+    await rede.ocioso();
+
+    expect(recarregado.grupo(g).precisaSync).toBe(false);
+    expect(recarregado).toMatchObject({ foto, fundo, descricao: 'Sobre a Ana' });
+    expect(await recarregado.arquivoLocal(foto.hash)).toMatchObject({ origem: 'enviado' });
+    expect(await recarregado.arquivoLocal(fundo.hash)).toMatchObject({ origem: 'enviado', mime: 'image/gif' });
+    expect(recarregado.imagensDoPerfil).toBe(false);
+  });
+
+  it('arquivo completo: foto, fundo e descrição vão junto, mesmo sem anexos', async () => {
+    const { rede, ana, bia } = await anaComPerfil();
+    const { foto, fundo } = ana;
+    const arquivo = await ana.exportarBackupCompleto({ anexos: 'nenhum' });
+    desligar(ana);
+    desligar(bia); // ninguém online: as imagens só podem vir do arquivo
+
+    const perfil = `teste-perfil-arq-${n++}`;
+    const novo = rede.app(perfil);
+    await novo.iniciar();
+    const r = await novo.importarBackupCompleto((await novo.lerBackupCompleto(arquivo)).lido, { identidade: true, anexos: false });
+    expect(r.recarregar).toBe(true);
+    const recarregado = rede.app(perfil);
+    await recarregado.iniciar();
+    expect(recarregado).toMatchObject({ foto, fundo, descricao: 'Sobre a Ana' });
+    expect(await recarregado.arquivoLocal(foto.hash)).toMatchObject({ origem: 'enviado' });
+    expect(await recarregado.arquivoLocal(fundo.hash)).toMatchObject({ origem: 'enviado' });
   });
 
   it('arquivo de outra identidade: contatos e conversas diretas ficam de fora; grupos entram', async () => {

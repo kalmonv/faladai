@@ -88,7 +88,7 @@ async function gerar() {
     <p v-if="erro" class="aviso aviso-erro">{{ erro }}</p>
     <p v-else-if="!grupos" class="ajuda">Carregando…</p>
     <div v-else class="flex flex-col gap-2">
-      <Caixa v-model="escolha.identidade" rotulo="Minha identidade (chave privada e apelido)" />
+      <Caixa v-model="escolha.identidade" rotulo="Minha identidade (chave privada, apelido, foto, fundo e descrição)" />
       <div v-if="grupos.length" class="rotulo-secao mt-1.5">Grupos e conversas (convite e histórico completo):</div>
       <p v-else class="ajuda">Você ainda não está em nenhum grupo.</p>
       <Caixa v-for="g in grupos" :key="g.id" v-model="escolha.grupos[g.id]" :rotulo="`${g.nome ?? 'Sincronizando…'} — ${g.entradas} entrada(s)`" />

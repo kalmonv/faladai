@@ -6,7 +6,8 @@
 //   registros: u32 tamanho + bytes      cifrado: iv (12 bytes) + AES-GCM, com o índice do registro como AAD
 //     registro 0   = manifesto JSON { criadoEm, identidade, grupos: [{ id, secret, dm?, entradas }], arquivos: [{ hash, nome, mime, tamanho, origem }],
 //                    eu?, contatos? }
-//       identidade.contato?: meu segredo de contato; eu: chave de quem gerou (os contatos são dela);
+//       identidade.contato?: meu segredo de contato; identidade.perfil?: { foto?, fundo?, descricao? } (as imagens
+//       vão como arquivos, mesmo sem anexos); eu: chave de quem gerou (os contatos são dela);
 //       contatos: [{ pub, nome, segredo, status, dm }]; dm: conversa direta (chave do contato).
 //       Os campos com "?" vieram depois: versões antigas os ignoram.
 //     registro i>0 = conteúdo de manifesto.arquivos[i - 1]
@@ -16,7 +17,7 @@
 // Ninguém confia no conteúdo: quem importa confere a assinatura de cada entrada e o hash de cada anexo.
 
 import { utf8, b64url, fromB64url } from './bytes.js';
-import { chaveDaSenha, ITERACOES, grupoParaBackup, limparContatos } from './backup.js';
+import { chaveDaSenha, ITERACOES, grupoParaBackup, limparContatos, limparPerfil } from './backup.js';
 
 export const EXTENSAO = '.faladai';
 const MAGICO = utf8('FALADAI\x01');
@@ -54,6 +55,8 @@ export async function gerarArquivoBackup({ identidade = null, grupos, arquivos =
     identidade: identidade && {
       pub: identidade.pub, priv: identidade.priv, nome: identidade.nome ?? null,
       ...(ID_RE.test(identidade.contato ?? '') && { contato: identidade.contato }),
+      // Foto e fundo (metadados; as imagens vão como arquivos) e descrição do perfil.
+      ...(Object.keys(limparPerfil(identidade)).length && { perfil: limparPerfil(identidade) }),
     },
     grupos: grupos.map((g) => ({ ...grupoParaBackup(g), entradas: g.entradas })),
     ...(eu && { eu }),
@@ -113,6 +116,7 @@ function validarManifesto(m, nRegistros) {
   if (arquivos.length + 1 !== nRegistros) throw corrompido();
   for (const g of grupos) if (g.dm !== undefined && !ID_RE.test(g.dm ?? '')) delete g.dm;
   if (identidade && identidade.contato !== undefined && !ID_RE.test(identidade.contato ?? '')) delete identidade.contato;
+  if (identidade?.perfil !== undefined) identidade.perfil = limparPerfil(identidade.perfil);
   m.eu = ID_RE.test(m.eu ?? '') ? m.eu : null;
   m.contatos = limparContatos(m.contatos);
   for (const a of arquivos) {

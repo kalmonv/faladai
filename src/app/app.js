@@ -7,7 +7,7 @@ import { Relogio, ler as lerHlc, formatar as formatarHlc } from '../core/relogio
 import { criarEntrada, validarEntrada } from '../core/entrada.js';
 import {
   construirEstado, avancarEstado, restoDaFotografia, estadoVazio, emojiValido, statusDe, ehAdmin, podeModerar, canaisVisiveis, nomeDe,
-  MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO, MAX_FUNDO, MAX_DESCRICAO, MAX_SONS, MAX_SOM_BYTES, MAX_SOM_MS, MIMES_SOM, mimeFundoValido,
+  MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO, MAX_FUNDO, TEXTO_MAX_FUNDO, MAX_DESCRICAO, MAX_SONS, MAX_SOM_BYTES, MAX_SOM_MS, MIMES_SOM, mimeFundoValido,
 } from '../core/estado.js';
 import { mencionaA, textoSimples } from '../core/mencoes.js';
 import { curta } from '../core/identidade.js';
@@ -81,6 +81,8 @@ export class App extends EventTarget {
     this.foto = null; // { hash, mime, tamanho } da minha foto de perfil
     this.fundo = null; // { hash, mime, tamanho } do fundo do meu cartão de perfil
     this.descricao = null; // "sobre mim" do cartão de perfil
+    this.imagensDoPerfil = false; // foto/fundo podem faltar neste aparelho (identidade restaurada pelo código)
+    this.recuperandoImagens = new Set(); // hashes da minha foto/fundo sendo buscados nos grupos
     this.bloqueado = null; // { pub, nome } enquanto a identidade protegida por senha não foi aberta
     this.privAberta = null; // chave privada (texto), só na memória, depois de aberta
     this.comSenha = false; // a chave privada está guardada cifrada com a senha do aparelho
@@ -112,6 +114,7 @@ export class App extends EventTarget {
     this.foto = reg.foto ?? null;
     this.fundo = reg.fundo ?? null;
     this.descricao = reg.descricao ?? null;
+    this.imagensDoPerfil = !!(this.foto || this.fundo);
     this.comSenha = !!reg.cofre;
     // Protegida por senha: espera desbloquear() (a interface mostra a tela de senha).
     if (reg.cofre) {
@@ -264,7 +267,7 @@ export class App extends EventTarget {
     let fundo = null;
     if (imagem) {
       if (!mimeFundoValido(imagem.type)) throw new Error('Escolha um arquivo de imagem (PNG, JPEG, GIF, WebP…)');
-      if (imagem.size > MAX_FUNDO) throw new Error(`Imagem grande demais: o fundo pode ter até ${MAX_FUNDO / 1024} KB.`);
+      if (imagem.size > MAX_FUNDO) throw new Error(`Imagem grande demais: o fundo pode ter até ${TEXTO_MAX_FUNDO}.`);
       const hash = await hashDe(imagem);
       await this.db.arquivos.put({ hash, blob: imagem, mime: imagem.type, nome: 'fundo-perfil', origem: 'enviado' });
       fundo = { hash, mime: imagem.type, tamanho: imagem.size };
@@ -295,7 +298,8 @@ export class App extends EventTarget {
     // cartão continua me achando depois de restaurar.
     const grupos = await this.db.grupos.toArray();
     const contatos = await this.db.contatos.toArray();
-    return exportarBackup({ pub: reg.pub, priv: reg.priv, nome: reg.nome, grupos, contato: reg.contato, contatos }, senha);
+    // Perfil: descrição e os metadados da foto e do fundo (as imagens voltam dos grupos).
+    return exportarBackup({ pub: reg.pub, priv: reg.priv, nome: reg.nome, grupos, contato: reg.contato, contatos, perfil: reg }, senha);
   }
 
   /**
@@ -305,9 +309,9 @@ export class App extends EventTarget {
    * (senão novas entradas repetiriam seqs já usados e seriam descartadas pelos outros).
    */
   async restaurarIdentidade(codigo, senha = '') {
-    const { pub, priv, nome, grupos, contato, contatos } = await importarBackup(codigo, senha);
+    const { pub, priv, nome, grupos, contato, contatos, perfil } = await importarBackup(codigo, senha);
     await conferirParDeChaves(pub, priv);
-    await this.trocarIdentidade({ pub, priv, nome, contato }, grupos, contatos);
+    await this.trocarIdentidade({ pub, priv, nome, contato, perfil }, grupos, contatos);
     return { grupos: grupos.filter((g) => !g.dm).length, conversas: grupos.filter((g) => g.dm).length, contatos: contatos.length };
   }
 
@@ -315,7 +319,7 @@ export class App extends EventTarget {
    * Grava outra identidade neste perfil (o app precisa ser recarregado depois). `contatos` são os do backup,
    * da mesma identidade: juntam-se aos daqui sem substituir nenhum.
    */
-  async trocarIdentidade({ pub, priv, nome, contato = null }, grupos = [], contatos = []) {
+  async trocarIdentidade({ pub, priv, nome, contato = null, perfil = {} }, grupos = [], contatos = []) {
     await this.voz.sair();
     for (const g of this.grupos.values()) this.desconectar(g);
     this.grupos.clear();
@@ -327,7 +331,13 @@ export class App extends EventTarget {
       const mesma = atual?.pub === pub;
       // Meu cartão: o deste aparelho, se a identidade é a mesma (pode ser mais novo); senão, o do backup.
       const meuCartao = (mesma && atual.contato) || contato;
-      await this.db.identidade.put({ id: 'eu', pub, priv, nome: nome ?? this.nome, ...(meuCartao && { contato: meuCartao }) });
+      // Foto, fundo e descrição: os deste aparelho, se a identidade é a mesma; o que faltar vem do backup.
+      const meuPerfil = {};
+      for (const k of ['foto', 'fundo', 'descricao']) {
+        const v = (mesma && atual[k]) || perfil?.[k];
+        if (v) meuPerfil[k] = v;
+      }
+      await this.db.identidade.put({ id: 'eu', pub, priv, nome: nome ?? this.nome, ...(meuCartao && { contato: meuCartao }), ...meuPerfil });
       if (!mesma) {
         // Contatos e conversas diretas são da identidade anterior.
         await this.db.contatos.clear();
@@ -405,6 +415,12 @@ export class App extends EventTarget {
       }),
     );
     const arquivos = await this.anexosParaBackup(ids, anexos, { cifrado: !!senha });
+    // Com a identidade, a foto e o fundo do perfil vão sempre (mesmo sem anexos).
+    for (const meta of [reg?.foto, reg?.fundo]) {
+      if (!meta || arquivos.some((a) => a.hash === meta.hash)) continue;
+      const local = await this.arquivoLocal(meta.hash);
+      if (local?.blob) arquivos.push({ ...local, origem: 'enviado' });
+    }
     // Contatos sempre vão (são pequenos), marcados com a identidade dona deles.
     const contatos = await this.db.contatos.toArray();
     return gerarArquivoBackup({ identidade: reg, grupos: lista, arquivos, eu: this.eu, contatos }, senha, opcoes);
@@ -458,6 +474,8 @@ export class App extends EventTarget {
     } else if (contatos.length) {
       res.contatos = (await this.contatos?.importar(contatos)) ?? 0;
     }
+    // Foto e fundo do perfil entram com a identidade, mesmo sem os anexos.
+    const doPerfil = new Set(identidade && id ? [id.perfil?.foto?.hash, id.perfil?.fundo?.hash].filter(Boolean) : []);
 
     const escolhidos = manifesto.grupos.filter((g) => !grupos || grupos.includes(g.id));
     for (const mg of escolhidos) {
@@ -492,9 +510,10 @@ export class App extends EventTarget {
       }
     }
 
-    if (anexos) {
+    if (anexos || doPerfil.size) {
       for (let i = 0; i < manifesto.arquivos.length; i++) {
         const a = manifesto.arquivos[i];
+        if (!anexos && !doPerfil.has(a.hash)) continue;
         const existente = await this.db.arquivos.get(a.hash);
         if (existente && (existente.origem === 'enviado' || a.origem !== 'enviado')) continue;
         if (existente) {
@@ -511,8 +530,48 @@ export class App extends EventTarget {
       }
     }
 
+    // Mesma identidade: o que faltar no perfil daqui (foto, fundo, descrição) vem do backup.
+    if (identidade && id && id.pub === this.eu && !res.recarregar) await this.completarPerfil(id.perfil);
+
     this.avisar();
     return res;
+  }
+
+  /** Preenche o que falta no meu perfil (foto, fundo, descrição) e publica se algo mudou. */
+  async completarPerfil(perfil = {}) {
+    const novo = {};
+    for (const k of ['foto', 'fundo', 'descricao']) if (!this[k] && perfil?.[k]) novo[k] = perfil[k];
+    if (!Object.keys(novo).length) return;
+    Object.assign(this, novo);
+    this.imagensDoPerfil = !!(this.foto || this.fundo);
+    await this.db.identidade.update('eu', novo);
+    await this.publicarPerfil();
+  }
+
+  /**
+   * Identidade restaurada pelo código (sem as imagens): busca a minha foto e o meu fundo com quem estiver
+   * online no grupo e guarda como meus (origem 'enviado': não são limpos e posso servir aos contatos).
+   */
+  async recuperarImagensDoPerfil(g) {
+    let faltam = 0;
+    for (const [meta, nome] of [[this.foto, 'foto-perfil'], [this.fundo, 'fundo-perfil']]) {
+      if (!meta) continue;
+      const local = await this.arquivoLocal(meta.hash);
+      if (local?.origem === 'enviado') continue;
+      faltam++;
+      if (this.recuperandoImagens.has(meta.hash)) continue;
+      this.recuperandoImagens.add(meta.hash);
+      try {
+        if (!local) await this.obterArquivo(g.id, { ...meta, nome });
+        await this.db.arquivos.update(meta.hash, { origem: 'enviado' });
+        faltam--;
+      } catch {
+        // ninguém online tem: tenta de novo na próxima sincronização
+      } finally {
+        this.recuperandoImagens.delete(meta.hash);
+      }
+    }
+    if (!faltam) this.imagensDoPerfil = false;
   }
 
   // ---------- grupos ----------
@@ -804,6 +863,7 @@ export class App extends EventTarget {
         (!!this.foto && meu?.foto?.hash !== this.foto.hash) ||
         (!!this.fundo && meu?.fundo?.hash !== this.fundo.hash) ||
         (!!this.descricao && meu?.descricao !== this.descricao);
+      if (this.imagensDoPerfil && !g.precisaSync && g.meuStatus === 'aceito') this.emSegundoPlano(() => this.recuperarImagensDoPerfil(g));
       if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && (!meu?.nome || fotoDesatualizada || (this.ehNo && !meu?.no))) {
         g.perfilEnviado = true;
         this.emSegundoPlano(() => this.publicar(g.id, 'perfil.definir', this.dadosPerfil()));

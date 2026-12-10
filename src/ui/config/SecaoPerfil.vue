@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { reduzirFoto, urlDaFoto } from '../fotos.js';
-import { MAX_FUNDO, MAX_DESCRICAO } from '../../core/estado.js';
+import { MAX_FUNDO, TEXTO_MAX_FUNDO, MAX_DESCRICAO } from '../../core/estado.js';
 import Avatar from '../comum/Avatar.vue';
 import { curta } from '../../core/identidade.js';
 import { agir, copiar } from '../util.js';
@@ -58,7 +58,7 @@ async function aoEscolherFundo(ev) {
   const arquivo = ev.target.files[0];
   ev.target.value = '';
   if (!arquivo) return;
-  if (arquivo.size > MAX_FUNDO) return alert(`Imagem grande demais (${Math.ceil(arquivo.size / 1024)} KB): o fundo pode ter até ${MAX_FUNDO / 1024} KB.`);
+  if (arquivo.size > MAX_FUNDO) return alert(`Imagem grande demais (${(arquivo.size / 1024 / 1024).toFixed(1).replace('.', ',')} MB): o fundo pode ter até ${TEXTO_MAX_FUNDO}.`);
   enviandoFundo.value = true;
   await agir(() => app.definirFundo(arquivo));
   enviandoFundo.value = false;
@@ -99,7 +99,7 @@ const salvarDescricao = () => agir(() => app.definirDescricao(descricao.value));
       <button v-if="fundo" type="button" class="btn btn-sec btn-md" @click="removerFundo">Remover</button>
       <input ref="seletorFundo" type="file" accept="image/*" hidden @change="aoEscolherFundo" />
     </div>
-    <p class="ajuda">Qualquer imagem, GIF animado inclusive, até {{ MAX_FUNDO / 1024 }} KB. Vai como está, sem recorte.</p>
+    <p class="ajuda">Qualquer imagem, GIF animado inclusive, até {{ TEXTO_MAX_FUNDO }}. Vai como está, sem recorte.</p>
     <form class="mt-3 flex flex-col gap-2" @submit.prevent="salvarDescricao">
       <textarea v-model="descricao" class="campo min-h-20 resize-y" :maxlength="MAX_DESCRICAO" placeholder="Sobre você"></textarea>
       <div class="flex items-center gap-2">
