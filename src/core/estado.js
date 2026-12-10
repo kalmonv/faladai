@@ -14,6 +14,11 @@ const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
 const TIPOS_CANAL = ['texto', 'voz'];
 const MIMES_FOTO = ['image/webp', 'image/png', 'image/jpeg'];
 export const MAX_FOTO = 256 * 1024; // foto de perfil (já reduzida no aparelho de quem envia)
+// Fundo do cartão de perfil: a imagem vai como está (GIF animado inclusive), até 500 KB. SVG não.
+export const MAX_FUNDO = 500 * 1024;
+export const MAX_DESCRICAO = 300;
+const MIME_FUNDO_RE = /^image\/(?!svg)[a-z0-9.+-]{1,50}$/;
+export const mimeFundoValido = (m) => typeof m === 'string' && MIME_FUNDO_RE.test(m);
 const MAX_CANAIS_ORDEM = 200;
 export const MAX_REACOES_DISTINTAS = 20;
 
@@ -36,6 +41,18 @@ function fotoValida(f) {
   if (!f || typeof f !== 'object' || !HASH_RE.test(f.hash ?? '')) return false;
   if (!MIMES_FOTO.includes(f.mime) || !Number.isInteger(f.tamanho) || f.tamanho <= 0 || f.tamanho > MAX_FOTO) return false;
   return { hash: f.hash, mime: f.mime, tamanho: f.tamanho };
+}
+
+/** Fundo do perfil: metadados como a foto. Inválido = sem fundo (não derruba o resto do perfil). */
+export function fundoValido(f) {
+  if (!f || typeof f !== 'object' || !HASH_RE.test(f.hash ?? '')) return null;
+  if (!mimeFundoValido(f.mime) || !Number.isInteger(f.tamanho) || f.tamanho <= 0 || f.tamanho > MAX_FUNDO) return null;
+  return { hash: f.hash, mime: f.mime, tamanho: f.tamanho };
+}
+
+/** Descrição ("sobre mim"): texto curto; vazia ou inválida = sem descrição. */
+export function descricaoValida(s) {
+  return typeof s === 'string' && s.trim() && s.length <= MAX_DESCRICAO ? s.trim() : null;
 }
 
 /** Anexo = só metadados; o conteúdo é buscado pelo hash (SHA-256) fora do log. */
@@ -226,6 +243,9 @@ const regras = {
     const m = s.membros.get(e.autor);
     m.nome = e.dados.nome;
     m.foto = foto;
+    // Campos opcionais (versões antigas os ignoram): inválidos viram "sem", sem recusar a entrada.
+    m.fundo = fundoValido(e.dados.fundo);
+    m.descricao = descricaoValida(e.dados.descricao);
     m.no = e.dados.no === true; // "nó sempre ligado": um peer sem interface que guarda e repassa o histórico
   },
 

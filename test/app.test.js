@@ -1247,6 +1247,55 @@ describe('Contatos e conversas diretas', () => {
     expect(bia.contatos.conectado(ana.eu)).toBe(false);
   });
 
+  it('fundo e descrição: chegam pelo grupo e pelo cartão, sem ser contato', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const cris = await pessoa(rede, 'Cris');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+
+    const gif = new Blob([new Uint8Array(300 * 1024).fill(7)], { type: 'image/gif' });
+    await ana.definirFundo(gif);
+    await ana.definirDescricao('  Oi, eu sou a Ana  ');
+    await rede.ocioso();
+    expect(ana.perfilDe(ana.eu)).toMatchObject({ descricao: 'Oi, eu sou a Ana', fundo: { mime: 'image/gif', tamanho: gif.size } });
+
+    // Pelo grupo (log): a Bia vê sem ser contato.
+    const pb = bia.perfilDe(ana.eu, g);
+    expect(pb.descricao).toBe('Oi, eu sou a Ana');
+    expect(pb.fundo).toEqual(ana.fundo);
+
+    // Pelo cartão (prévia): a Cris não tem grupo em comum; o fundo vem pela conexão, conferido pelo hash.
+    cris.contatos.previa(ana.contatos.cartao());
+    await rede.ocioso();
+    const pc = cris.perfilDe(ana.eu);
+    expect(pc).toMatchObject({ descricao: 'Oi, eu sou a Ana', fundo: ana.fundo, contato: null });
+    const blob = await cris.contatos.baixarFoto(ana.eu, pc.fundo);
+    expect(blob.size).toBe(gif.size);
+    expect(blob.type).toBe('image/gif');
+    // Só a foto e o fundo atuais: outro hash não é servido.
+    expect(await cris.contatos.baixarFoto(ana.eu, { ...pc.fundo, hash: 'A'.repeat(43) }, 50)).toBeNull();
+
+    // Tirar: some para todos.
+    await ana.definirFundo(null);
+    await ana.definirDescricao('');
+    await rede.ocioso();
+    expect(bia.perfilDe(ana.eu, g)).toMatchObject({ fundo: null, descricao: null });
+    expect(cris.perfilDe(ana.eu)).toMatchObject({ fundo: null, descricao: null });
+  });
+
+  it('fundo: até 500 KB e só imagem (sem SVG); descrição até 300 caracteres', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    await expect(ana.definirFundo(new Blob([new Uint8Array(500 * 1024 + 1)], { type: 'image/png' }))).rejects.toThrow('500 KB');
+    await expect(ana.definirFundo(new Blob(['<svg/>'], { type: 'image/svg+xml' }))).rejects.toThrow('imagem');
+    await expect(ana.definirFundo(new Blob(['x'], { type: 'video/mp4' }))).rejects.toThrow('imagem');
+    await expect(ana.definirDescricao('x'.repeat(301))).rejects.toThrow('300');
+    await ana.definirFundo(new Blob([new Uint8Array(500 * 1024)], { type: 'image/avif' }));
+    expect(ana.fundo.tamanho).toBe(500 * 1024);
+  });
+
   /** Ana "perde o aparelho": as conexões dela somem (a Bia continua online). */
   function desligar(app) {
     app.contatos.destruir();

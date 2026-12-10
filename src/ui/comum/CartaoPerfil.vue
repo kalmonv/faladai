@@ -8,11 +8,17 @@ import { perfilAberto, selecionar, abrirConfiguracoes } from '../estado-ui.js';
 import { agir, copiar, corDe } from '../util.js';
 import { curta } from '../../core/identidade.js';
 import Avatar from './Avatar.vue';
+import { urlDaFoto } from '../fotos.js';
 
 const { app } = usarApp();
 const aberto = computed(() => perfilAberto.value);
 const p = doApp(() => (aberto.value ? app.perfilDe(aberto.value.pub, aberto.value.grupo) : null));
 const previa = computed(() => !!aberto.value?.cartao);
+// Fundo: baixado como a foto (do grupo, ou pela conexão de contato); até chegar, a faixa na cor da pessoa.
+const urlFundo = doApp(() => {
+  const x = p.value;
+  return x?.fundo ? urlDaFoto(app, x.grupoFoto, x.fundo, x.souEu ? null : x.pub) : null;
+});
 
 function fechar() {
   const a = perfilAberto.value;
@@ -70,8 +76,11 @@ const dicaPedir = computed(() =>
 <template>
   <div v-if="p" class="dialogo-fundo fixed inset-0 z-40 grid place-items-center p-4" @pointerdown.self="fechar">
     <section class="dialogo w-[min(360px,94vw)] overflow-hidden" role="dialog" aria-modal="true" :aria-label="`Perfil de ${p.nome}`">
-      <!-- Faixa de fundo na cor da pessoa (a mesma das iniciais) -->
-      <div class="relative h-24" :style="{ background: `linear-gradient(135deg, ${corDe(p.pub)}, var(--a1))` }">
+      <!-- Fundo escolhido pela pessoa ou, sem ele, uma faixa na cor dela (a mesma das iniciais) -->
+      <div
+        class="relative h-28 bg-cover bg-center"
+        :style="urlFundo ? { backgroundImage: `url(${urlFundo})` } : { background: `linear-gradient(135deg, ${corDe(p.pub)}, var(--a1))` }"
+      >
         <button type="button" class="mini absolute top-2 right-2 grid size-8 place-items-center rounded-lg bg-black/25 text-white hover:bg-black/40" title="Fechar" @click="fechar">
           <span class="icon-[lucide--x]"></span>
         </button>
@@ -92,6 +101,8 @@ const dicaPedir = computed(() =>
             {{ `${curta(p.pub)}…${p.pub.slice(-6)}` }}
           </button>
         </div>
+
+        <p v-if="p.descricao" class="max-h-40 overflow-y-auto text-sm break-words whitespace-pre-line">{{ p.descricao }}</p>
 
         <p v-if="previa && !p.contato && !p.online" class="ajuda">
           Conectando para mostrar o perfil… Se a pessoa estiver offline, o pedido chega quando vocês dois estiverem online.

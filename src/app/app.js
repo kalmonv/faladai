@@ -7,7 +7,7 @@ import { Relogio, ler as lerHlc, formatar as formatarHlc } from '../core/relogio
 import { criarEntrada, validarEntrada } from '../core/entrada.js';
 import {
   construirEstado, avancarEstado, restoDaFotografia, estadoVazio, emojiValido, statusDe, ehAdmin, podeModerar, canaisVisiveis, nomeDe,
-  MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO, MAX_SONS, MAX_SOM_BYTES, MAX_SOM_MS, MIMES_SOM,
+  MAX_ANEXOS, MAX_ARQUIVO, MAX_FOTO, MAX_FUNDO, MAX_DESCRICAO, MAX_SONS, MAX_SOM_BYTES, MAX_SOM_MS, MIMES_SOM, mimeFundoValido,
 } from '../core/estado.js';
 import { mencionaA, textoSimples } from '../core/mencoes.js';
 import { curta } from '../core/identidade.js';
@@ -79,6 +79,8 @@ export class App extends EventTarget {
     this.baixando = new Map(); // hash -> Promise<Blob>
     this.tarefas = new Set(); // publicações automáticas em andamento
     this.foto = null; // { hash, mime, tamanho } da minha foto de perfil
+    this.fundo = null; // { hash, mime, tamanho } do fundo do meu cartão de perfil
+    this.descricao = null; // "sobre mim" do cartão de perfil
     this.bloqueado = null; // { pub, nome } enquanto a identidade protegida por senha não foi aberta
     this.privAberta = null; // chave privada (texto), só na memória, depois de aberta
     this.comSenha = false; // a chave privada está guardada cifrada com a senha do aparelho
@@ -108,6 +110,8 @@ export class App extends EventTarget {
     if (!reg) return this.avisar();
     this.nome = reg.nome;
     this.foto = reg.foto ?? null;
+    this.fundo = reg.fundo ?? null;
+    this.descricao = reg.descricao ?? null;
     this.comSenha = !!reg.cofre;
     // Protegida por senha: espera desbloquear() (a interface mostra a tela de senha).
     if (reg.cofre) {
@@ -216,7 +220,13 @@ export class App extends EventTarget {
 
   /** O que vai em perfil.definir (o perfil inteiro: sem foto = sem foto). */
   dadosPerfil() {
-    return { nome: this.nome, ...(this.foto && { foto: this.foto }), ...(this.ehNo && { no: true }) };
+    return {
+      nome: this.nome,
+      ...(this.foto && { foto: this.foto }),
+      ...(this.fundo && { fundo: this.fundo }),
+      ...(this.descricao && { descricao: this.descricao }),
+      ...(this.ehNo && { no: true }),
+    };
   }
 
   /** Publica o perfil em todos os grupos em que sou membro aceito (e avisa os contatos conectados). */
@@ -243,6 +253,35 @@ export class App extends EventTarget {
     }
     this.foto = foto;
     await this.db.identidade.update('eu', { foto });
+    await this.publicarPerfil();
+  }
+
+  /**
+   * Fundo do cartão de perfil: a imagem vai como está (GIF animado inclusive, sem SVG), até MAX_FUNDO, ou
+   * null para tirar. Guardada e baixada pelos outros como a foto.
+   */
+  async definirFundo(imagem) {
+    let fundo = null;
+    if (imagem) {
+      if (!mimeFundoValido(imagem.type)) throw new Error('Escolha um arquivo de imagem (PNG, JPEG, GIF, WebP…)');
+      if (imagem.size > MAX_FUNDO) throw new Error(`Imagem grande demais: o fundo pode ter até ${MAX_FUNDO / 1024} KB.`);
+      const hash = await hashDe(imagem);
+      await this.db.arquivos.put({ hash, blob: imagem, mime: imagem.type, nome: 'fundo-perfil', origem: 'enviado' });
+      fundo = { hash, mime: imagem.type, tamanho: imagem.size };
+    }
+    this.fundo = fundo;
+    await this.db.identidade.update('eu', { fundo });
+    await this.publicarPerfil();
+  }
+
+  /** Descrição do cartão de perfil (até MAX_DESCRICAO caracteres); vazia tira. */
+  async definirDescricao(texto) {
+    const t = String(texto ?? '').trim();
+    if (t.length > MAX_DESCRICAO) throw new Error(`A descrição pode ter até ${MAX_DESCRICAO} caracteres.`);
+    const descricao = t || null;
+    if (descricao === this.descricao) return;
+    this.descricao = descricao;
+    await this.db.identidade.update('eu', { descricao });
     await this.publicarPerfil();
   }
 
@@ -760,7 +799,11 @@ export class App extends EventTarget {
       // Ao terminar de sincronizar um grupo em que entramos, publica nosso apelido.
       // Também quando minha foto mudou enquanto este grupo estava fora de alcance.
       const meu = s.membros.get(this.eu);
-      const fotoDesatualizada = !!this.foto && meu?.foto?.hash !== this.foto.hash;
+      // Só o que tenho aqui (um backup restaurado não traz foto nem fundo: não apaga os dos grupos).
+      const fotoDesatualizada =
+        (!!this.foto && meu?.foto?.hash !== this.foto.hash) ||
+        (!!this.fundo && meu?.fundo?.hash !== this.fundo.hash) ||
+        (!!this.descricao && meu?.descricao !== this.descricao);
       if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && (!meu?.nome || fotoDesatualizada || (this.ehNo && !meu?.no))) {
         g.perfilEnviado = true;
         this.emSegundoPlano(() => this.publicar(g.id, 'perfil.definir', this.dadosPerfil()));
@@ -1296,7 +1339,7 @@ export class App extends EventTarget {
   perfilDe(pub, grupoId = null) {
     const souEu = pub === this.eu;
     const r = this.contatos?.registro(pub) ?? null;
-    const visto = this.contatos?.perfilVisto(pub) ?? { nome: null, foto: null };
+    const visto = this.contatos?.perfilVisto(pub) ?? { nome: null, foto: null, fundo: null, descricao: null };
     const comuns = [...this.grupos.values()].filter(
       (g) => !g.dm && g.estado.pronto && g.meuStatus === 'aceito' && statusDe(g.estado, pub) === 'aceito' && g.estado.membros.has(pub),
     );
@@ -1310,6 +1353,8 @@ export class App extends EventTarget {
       souEu,
       nome: souEu ? this.nome : (m?.nome ?? visto.nome ?? curta(pub)),
       foto: souEu ? this.foto : (m?.foto ?? visto.foto ?? null),
+      fundo: souEu ? this.fundo : (m ? (m.fundo ?? null) : (visto.fundo ?? null)),
+      descricao: souEu ? this.descricao : (m ? (m.descricao ?? null) : (visto.descricao ?? null)),
       grupoFoto: comFoto?.id ?? null, // de onde baixar a foto (sem grupo: pela conexão de contato)
       contato: status, // null | 'enviado' | 'recebido' | 'aceito'
       dm: status === 'aceito' ? (r.dm ?? null) : null,

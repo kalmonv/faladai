@@ -1,7 +1,8 @@
 <script setup>
 import { ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
-import { reduzirFoto } from '../fotos.js';
+import { reduzirFoto, urlDaFoto } from '../fotos.js';
+import { MAX_FUNDO, MAX_DESCRICAO } from '../../core/estado.js';
 import Avatar from '../comum/Avatar.vue';
 import { curta } from '../../core/identidade.js';
 import { agir, copiar } from '../util.js';
@@ -47,6 +48,26 @@ async function aoEscolherFoto(ev) {
   enviando.value = false;
 }
 const removerFoto = () => agir(() => app.definirFoto(null), 'Remover sua foto de perfil?');
+
+// ---- cartão de perfil: fundo e descrição ----
+const fundo = doApp(() => app.fundo);
+const urlFundo = doApp(() => (app.fundo ? urlDaFoto(app, null, app.fundo) : null));
+const seletorFundo = ref(null);
+const enviandoFundo = ref(false);
+async function aoEscolherFundo(ev) {
+  const arquivo = ev.target.files[0];
+  ev.target.value = '';
+  if (!arquivo) return;
+  if (arquivo.size > MAX_FUNDO) return alert(`Imagem grande demais (${Math.ceil(arquivo.size / 1024)} KB): o fundo pode ter até ${MAX_FUNDO / 1024} KB.`);
+  enviandoFundo.value = true;
+  await agir(() => app.definirFundo(arquivo));
+  enviandoFundo.value = false;
+}
+const removerFundo = () => agir(() => app.definirFundo(null), 'Remover o fundo do seu perfil?');
+
+const descricao = ref(app.descricao ?? '');
+const descricaoSalva = doApp(() => app.descricao ?? '');
+const salvarDescricao = () => agir(() => app.definirDescricao(descricao.value));
 </script>
 
 <template>
@@ -64,6 +85,30 @@ const removerFoto = () => agir(() => app.definirFoto(null), 'Remover sua foto de
     <p class="ajuda">
       A imagem é recortada em quadrado e reduzida neste aparelho antes de ir para os seus grupos. Os outros a baixam de quem estiver
       online, como um anexo.
+    </p>
+  </Bloco>
+  <Bloco titulo="Cartão de perfil">
+    <div
+      class="relative h-24 overflow-hidden rounded-xl border border-borda bg-cover bg-center"
+      :style="urlFundo ? { backgroundImage: `url(${urlFundo})` } : { background: 'linear-gradient(135deg, var(--a2, var(--a1)), var(--a1))' }"
+    ></div>
+    <div class="mt-2 flex flex-wrap gap-2">
+      <button type="button" class="btn btn-md" :disabled="enviandoFundo" @click="seletorFundo.click()">
+        {{ enviandoFundo ? 'Enviando…' : fundo ? 'Trocar fundo' : 'Escolher fundo' }}
+      </button>
+      <button v-if="fundo" type="button" class="btn btn-sec btn-md" @click="removerFundo">Remover</button>
+      <input ref="seletorFundo" type="file" accept="image/*" hidden @change="aoEscolherFundo" />
+    </div>
+    <p class="ajuda">Qualquer imagem, GIF animado inclusive, até {{ MAX_FUNDO / 1024 }} KB. Vai como está, sem recorte.</p>
+    <form class="mt-3 flex flex-col gap-2" @submit.prevent="salvarDescricao">
+      <textarea v-model="descricao" class="campo min-h-20 resize-y" :maxlength="MAX_DESCRICAO" placeholder="Sobre você"></textarea>
+      <div class="flex items-center gap-2">
+        <button class="btn btn-md" :disabled="descricao.trim() === descricaoSalva">Salvar descrição</button>
+        <span class="ml-auto text-xs text-texto-fraco">{{ descricao.length }}/{{ MAX_DESCRICAO }}</span>
+      </div>
+    </form>
+    <p class="ajuda">
+      Aparece no seu cartão de perfil para quem clicar em você num grupo ou abrir o seu cartão de contato, mesmo sem ser seu contato.
     </p>
   </Bloco>
   <Bloco titulo="Apelido">

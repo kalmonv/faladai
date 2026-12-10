@@ -12,9 +12,9 @@
 // Mensagens de controle, depois da prova de identidade:
 //   { t: 'c-pedido', nome, segredo }    de quem está em 'enviado'
 //   { t: 'c-ola', nome, segredo, dm }   de quem já aceitou; dm = id da conversa (ou null)
-//   { t: 'c-perfil', nome, foto }       perfil público, para quem ainda não tem grupo em comum (cartão de perfil)
-//   { t: 'c-foto-pedir', hash }         pede a foto de perfil...
-//   { t: 'c-foto', hash, mime, dados }  ...e ela vem (base64url), conferida pelo hash. Só a foto atual, nada mais.
+//   { t: 'c-perfil', nome, foto, fundo, descricao }  perfil público, para quem ainda não tem grupo em comum (cartão de perfil)
+//   { t: 'c-foto-pedir', hash }         pede a foto (ou o fundo) do perfil...
+//   { t: 'c-foto', hash, mime, dados }  ...e ela vem (base64url), conferida pelo hash. Só a foto e o fundo atuais, nada mais.
 // Pedido cruzado (os dois adicionaram o cartão um do outro) vira aceito na hora.
 //
 // Pedido pelo grupo: sem o cartão da pessoa, mando o MEU pela sala de um grupo em comum ({ t: 'contato' },
@@ -26,7 +26,7 @@
 
 import { aleatorio, b64url, fromB64url } from '../core/bytes.js';
 import { hashDe } from '../core/hashArquivo.js';
-import { MAX_FOTO } from '../core/estado.js';
+import { MAX_FOTO, fundoValido, descricaoValida } from '../core/estado.js';
 import { RedeContatos } from '../net/contatos.js';
 import { opcoesRede } from '../net/rede.js';
 
@@ -283,7 +283,8 @@ export class Contatos extends EventTarget {
   }
 
   mandarPerfil(pub) {
-    this.rede?.mandar(pub, { t: 'c-perfil', nome: this.app.nome, foto: this.app.foto ?? null });
+    const { nome, foto = null, fundo = null, descricao = null } = this.app;
+    this.rede?.mandar(pub, { t: 'c-perfil', nome, foto, fundo, descricao });
   }
 
   /** Meu nome ou foto mudou: avisa quem está conectado agora (os outros recebem ao conectar). */
@@ -358,19 +359,25 @@ export class Contatos extends EventTarget {
   // ---------- perfil (cartão de perfil de quem ainda não tem grupo em comum) ----------
 
   async aoReceberPerfil(pub, d) {
-    const perfil = { nome: nomeValido(d.nome) ? d.nome.trim() : null, foto: fotoValida(d.foto) };
+    const perfil = {
+      nome: nomeValido(d.nome) ? d.nome.trim() : null,
+      foto: fotoValida(d.foto),
+      fundo: fundoValido(d.fundo),
+      descricao: descricaoValida(d.descricao),
+    };
     this.perfis.set(pub, perfil);
     const r = this.registros.get(pub);
-    if (r && (r.nome !== (perfil.nome ?? r.nome) || r.foto?.hash !== perfil.foto?.hash)) {
-      await this.salvar({ ...r, nome: perfil.nome ?? r.nome, foto: perfil.foto });
+    // Guarda no registro (para mostrar o cartão com a pessoa offline).
+    if (r && (r.nome !== (perfil.nome ?? r.nome) || r.foto?.hash !== perfil.foto?.hash || r.fundo?.hash !== perfil.fundo?.hash || (r.descricao ?? null) !== perfil.descricao)) {
+      await this.salvar({ ...r, nome: perfil.nome ?? r.nome, foto: perfil.foto, fundo: perfil.fundo, descricao: perfil.descricao });
     }
     this.mudou();
   }
 
-  /** Só a minha foto atual: o pedido não serve para baixar outros arquivos deste aparelho. */
+  /** Só a minha foto ou o meu fundo atuais: o pedido não serve para baixar outros arquivos deste aparelho. */
   async servirFoto(pub, hash) {
-    const minha = this.app.foto;
-    if (!minha || hash !== minha.hash) return;
+    const minha = [this.app.foto, this.app.fundo].find((f) => f && f.hash === hash);
+    if (!minha) return;
     const arq = await this.app.arquivoLocal(hash);
     if (!arq?.blob) return;
     const dados = b64url(new Uint8Array(await arq.blob.arrayBuffer()));
@@ -379,23 +386,25 @@ export class Contatos extends EventTarget {
 
   async aoReceberFoto(d) {
     const espera = this.fotos.get(d.hash);
-    if (!espera || typeof d.dados !== 'string' || d.dados.length > MAX_FOTO * 2 || !MIMES_FOTO.includes(d.mime)) return;
+    // Tem de ser exatamente o que o perfil anunciou (tipo e tamanho), conferido pelo hash.
+    if (!espera || typeof d.dados !== 'string' || d.mime !== espera.mime || d.dados.length > Math.ceil((espera.tamanho * 4) / 3) + 4) return;
     let blob;
     try {
       blob = new Blob([fromB64url(d.dados)], { type: d.mime });
     } catch {
       return;
     }
-    if (blob.size > MAX_FOTO || (await hashDe(blob)) !== d.hash) return; // não confere: continua esperando outra
+    if (blob.size !== espera.tamanho || (await hashDe(blob)) !== d.hash) return; // não confere: continua esperando outra
     await this.db.arquivos.put({ hash: d.hash, blob, mime: d.mime, nome: 'foto-perfil', origem: 'baixado' });
     clearTimeout(espera.timer);
     this.fotos.delete(d.hash);
     espera.resolve(blob);
   }
 
-  /** Baixa a foto de `pub` pela conexão com ele (se houver). Resolve com o Blob ou null. */
-  baixarFoto(pub, foto) {
-    if (!fotoValida(foto) || !this.rede?.conectado(pub)) return Promise.resolve(null);
+  /** Baixa a foto (ou o fundo) de `pub` pela conexão com ele (se houver). Resolve com o Blob ou null. */
+  baixarFoto(pub, foto, espera = ESPERA_FOTO_MS) {
+    foto = fotoValida(foto) ?? fundoValido(foto);
+    if (!foto || !this.rede?.conectado(pub)) return Promise.resolve(null);
     const existente = this.fotos.get(foto.hash);
     if (existente) return existente.promessa;
     let resolve;
@@ -403,9 +412,9 @@ export class Contatos extends EventTarget {
     const timer = setTimeout(() => {
       this.fotos.delete(foto.hash);
       resolve(null);
-    }, ESPERA_FOTO_MS);
+    }, espera);
     timer.unref?.();
-    this.fotos.set(foto.hash, { resolve, timer, promessa });
+    this.fotos.set(foto.hash, { resolve, timer, promessa, mime: foto.mime, tamanho: foto.tamanho });
     this.rede.mandar(pub, { t: 'c-foto-pedir', hash: foto.hash });
     return promessa;
   }
@@ -414,7 +423,8 @@ export class Contatos extends EventTarget {
   perfilVisto(pub) {
     const p = this.perfis.get(pub);
     const r = this.registros.get(pub);
-    return { nome: p?.nome ?? r?.nome ?? null, foto: p?.foto ?? r?.foto ?? null };
+    const de = p ?? r;
+    return { nome: p?.nome ?? r?.nome ?? null, foto: p?.foto ?? r?.foto ?? null, fundo: de?.fundo ?? null, descricao: de?.descricao ?? null };
   }
 
   // ---------- prévia do cartão e pedido pelo grupo ----------
