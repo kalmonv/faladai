@@ -32,13 +32,13 @@ const mudarVolume = (ev) => agir(() => app.voz.definirVolumeSons(Number(ev.targe
 
 <template>
   <div
-    class="absolute right-0 bottom-full left-0 z-20 mb-1 rounded-lg border border-fundo-0 bg-fundo-0 p-2 shadow-xl"
+    class="popup absolute right-0 bottom-full left-0 z-20 mb-1.5 p-2"
     role="dialog"
     aria-label="Efeitos sonoros"
   >
-    <div class="flex items-center justify-between px-1 pb-1.5 text-[11px] font-bold text-texto-fraco">
-      <span>EFEITOS SONOROS</span>
-      <span v-if="info.ativos">{{ info.lista.length }}/{{ MAX_SONS }}</span>
+    <div class="popup-titulo flex items-center justify-between px-1 pt-0 pb-1.5">
+      <span>Efeitos sonoros</span>
+      <span v-if="info.ativos" class="tracking-normal">{{ info.lista.length }}/{{ MAX_SONS }}</span>
     </div>
 
     <div v-if="!info.ativos" class="px-1 py-2 text-sm text-texto-fraco">
@@ -49,11 +49,11 @@ const mudarVolume = (ev) => agir(() => app.voz.definirVolumeSons(Number(ev.targe
     <template v-else>
       <p v-if="info.silenciado" class="px-1 pb-2 text-xs text-perigo">Um admin silenciou você: não dá para tocar sons.</p>
       <p v-if="!info.lista.length" class="px-1 py-2 text-sm text-texto-fraco">Nenhum som ainda. Adicione o primeiro!</p>
-      <div v-else class="grid max-h-56 grid-cols-3 gap-1 overflow-y-auto">
+      <div v-else class="grid max-h-56 grid-cols-3 gap-1.5 overflow-y-auto p-0.5">
         <div v-for="s in info.lista" :key="s.hash" class="group relative">
           <button
             type="button"
-            class="flex w-full flex-col items-center gap-0.5 rounded bg-fundo-2 px-1 py-1.5 hover:bg-fundo-3 disabled:opacity-40"
+            class="flex w-full flex-col items-center gap-1 rounded-xl border border-borda bg-fundo-3 px-1 py-2 transition-all hover:-translate-y-0.5 hover:bg-fundo-4 disabled:opacity-40 disabled:hover:translate-y-0"
             :disabled="info.silenciado"
             :title="`${s.nome} (${(s.duracao / 1000).toFixed(1)} s)`"
             @click="tocar(s.hash)"
@@ -65,7 +65,7 @@ const mudarVolume = (ev) => agir(() => app.voz.definirVolumeSons(Number(ev.targe
           <button
             v-if="s.podeApagar"
             type="button"
-            class="absolute -top-1 -right-1 hidden size-5 place-items-center rounded-full bg-fundo-0 text-xs text-texto-fraco group-hover:grid hover:text-perigo toque:grid"
+            class="absolute -top-1 -right-1 hidden size-5 place-items-center rounded-full border border-borda bg-[var(--f2)] text-xs text-texto-fraco group-hover:grid hover:text-perigo toque:grid"
             :title="`Apagar ${s.nome}`"
             @click="apagar(s)"
           >

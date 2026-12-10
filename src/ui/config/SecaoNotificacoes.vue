@@ -85,7 +85,7 @@ const reativar = (id) => app.config.definir({ gruposSilenciados: app.config.get(
   </Bloco>
 
   <Bloco v-if="cfg.silenciados.length" titulo="Grupos silenciados">
-    <div v-for="g in cfg.silenciados" :key="g.id" class="flex w-full items-center gap-2 rounded bg-fundo-1 px-2.5 py-2">
+    <div v-for="g in cfg.silenciados" :key="g.id" class="flex w-full items-center gap-2 rounded-xl border border-borda bg-fundo-0 px-3 py-2">
       <span class="icon-[lucide--bell-off] flex-none"></span>
           <span class="reticencias flex-1">{{ g.nome ?? 'Sincronizando…' }}</span>
       <button type="button" class="btn btn-sec btn-xs" @click="reativar(g.id)">Voltar a notificar</button>

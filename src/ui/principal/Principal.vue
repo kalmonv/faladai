@@ -1,13 +1,12 @@
 <script setup>
-// Layout responsivo no estilo Discord:
-// - desktop (≥1024px): grupos | canais | mensagens | membros;
-// - tablet (≥768px): grupos | canais | mensagens, membros numa gaveta à direita;
-// - celular: só as mensagens; grupos+canais e membros em gavetas (botão no cabeçalho ou deslizar o dedo).
+// Layout responsivo (organização estilo Arc):
+// - desktop (≥1024px): barra lateral (seletor de grupo + canais) | chat | membros;
+// - tablet (≥768px): barra lateral | chat, membros numa gaveta à direita;
+// - celular: só o chat; barra lateral e membros em gavetas (botão no cabeçalho ou deslizar o dedo).
 import { computed, watch, watchEffect } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { nav, paineis, tela, fecharPaineis } from '../estado-ui.js';
 import { canaisVisiveis } from '../../core/estado.js';
-import ColunaGrupos from './ColunaGrupos.vue';
 import ColunaCanais from './ColunaCanais.vue';
 import Chat from './Chat.vue';
 import ColunaMembros from './ColunaMembros.vue';
@@ -71,27 +70,30 @@ function aoSoltar(ev) {
 </script>
 
 <template>
-  <div class="relative flex h-full overflow-hidden" @touchstart.passive="aoTocar" @touchend.passive="aoSoltar">
-    <!-- grupos + canais: coluna fixa a partir do md, gaveta no celular -->
+  <!-- Organização estilo Arc: barra lateral e membros direto sobre o "vidro da janela" (sem caixa);
+       só o chat é cartão. No celular, o chat ocupa a tela e as colunas viram gavetas de vidro. -->
+  <div class="relative flex h-full overflow-hidden md:gap-2 md:py-2 md:pr-2 md:pl-2.5" @touchstart.passive="aoTocar" @touchend.passive="aoSoltar">
+    <div class="janela" aria-hidden="true" />
+    <!-- barra lateral: coluna fixa a partir do md (pode ser escondida pelo cabeçalho), gaveta no celular -->
     <div
-      class="fixed inset-y-0 left-0 z-30 flex w-[312px] max-w-[85vw] flex-none shadow-2xl transition-transform duration-200 md:static md:z-auto md:max-w-none md:translate-x-0 md:shadow-none"
+      v-show="!(tela.md && paineis.lateralOculta)"
+      class="fixed inset-y-0 left-0 z-30 flex w-[280px] max-w-[88vw] flex-none p-2 transition-transform duration-200 md:static md:z-auto md:w-[264px] md:max-w-none md:translate-x-0 md:p-0"
       :class="paineis.esquerdo ? 'translate-x-0' : '-translate-x-full'"
       :inert="esquerdoInerte"
     >
-      <ColunaGrupos class="w-[72px] flex-none" />
       <ColunaCanais :g="g" class="min-w-0 flex-1" />
     </div>
 
     <Chat :g="g" :tem-membros="temMembros" class="min-w-0 flex-1" />
 
-    <!-- membros: coluna fixa a partir do lg, gaveta abaixo disso -->
+    <!-- membros: coluna fixa a partir do lg, gaveta flutuante abaixo disso (o +1rem esconde também a margem) -->
     <ColunaMembros
       :g="g"
-      class="fixed inset-y-0 right-0 z-30 w-60 max-w-[85vw] flex-none shadow-2xl transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0 lg:shadow-none"
-      :class="paineis.direito ? 'translate-x-0' : 'translate-x-full'"
+      class="fixed inset-y-2 right-2 z-30 w-60 max-w-[85vw] flex-none transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0"
+      :class="paineis.direito ? 'translate-x-0' : 'translate-x-[calc(100%+1rem)]'"
       :inert="direitoInerte"
     />
 
-    <div v-if="comFundo" class="fixed inset-0 z-20 bg-black/50" @click="fecharPaineis" />
+    <div v-if="comFundo" class="fixed inset-0 z-20 bg-black/45" @click="fecharPaineis" />
   </div>
 </template>

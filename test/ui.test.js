@@ -117,7 +117,7 @@ describe('interface (fumaça)', () => {
     ui.estado.menuVoz.value = { grupo: id, canal: 'voz', autor: 'B'.repeat(43), x: 10, y: 10 };
     const html = await render(app);
     ui.estado.menuVoz.value = null;
-    for (const t of ['Volume (só para você)', '100%', 'Silenciar para mim', 'Silenciar efeitos para mim', 'MODERAÇÃO', 'Silenciar para todos', 'Desconectar da voz']) {
+    for (const t of ['Volume (só para você)', '100%', 'Silenciar para mim', 'Silenciar efeitos para mim', 'Moderação', 'Silenciar para todos', 'Desconectar da voz']) {
       expect(html).toContain(t);
     }
   });
@@ -149,6 +149,8 @@ describe('interface (fumaça)', () => {
     await app.criarGrupo('Turma');
     for (const [secao, texto] of [
       ['perfil', 'Senha do aparelho'],
+      ['aparencia', 'Modo leve'],
+      ['aparencia', 'Oceano'],
       ['notificacoes', 'Quando avisar'],
       ['backup', 'Backup completo (arquivo)'],
       ['voz', 'Supressão de ruído'],
@@ -188,7 +190,7 @@ describe('interface: efeitos sonoros (fumaça)', () => {
 
     expect(await renderizar(app, '../src/ui/principal/PainelVoz.vue')).toContain('Sons');
     const grade = await renderizar(app, '../src/ui/principal/PainelSons.vue');
-    for (const t of ['EFEITOS SONOROS', 'Buzina', '📯', 'Adicionar som', '1/50']) expect(grade).toContain(t);
+    for (const t of ['Efeitos sonoros','Buzina', '📯', 'Adicionar som', '1/50']) expect(grade).toContain(t);
     expect(await renderizar(app, '../src/ui/principal/DialogoSom.vue', { grupo: g })).toContain('Adicionar efeito sonoro');
 
     await app.definirSonsAtivos(g, false);

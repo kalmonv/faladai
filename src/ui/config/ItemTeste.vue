@@ -20,9 +20,9 @@ const cor = { testando: 'text-texto-fraco', ok: 'text-sucesso', falha: 'text-err
 </script>
 
 <template>
-  <div class="flex w-full flex-wrap items-center gap-2 rounded bg-fundo-1 px-2.5 py-2">
+  <div class="flex w-full flex-wrap items-center gap-2 rounded-xl border border-borda bg-fundo-0 px-3 py-2.5">
     <code class="reticencias w-full font-mono text-[13px] sm:w-auto sm:flex-1" :title="texto">{{ texto }}</code>
-    <span v-if="padrao" class="rounded-sm bg-fundo-3 px-1.5 py-px text-[11px] text-texto-fraco">padrão</span>
+    <span v-if="padrao" class="rounded-md border border-borda bg-fundo-3 px-1.5 py-px text-[11px] text-texto-fraco">padrão</span>
     <span v-if="resultado" class="min-w-0 flex-1 text-xs sm:flex-none sm:whitespace-nowrap" :class="cor[resultado.estado]">{{ resultado.texto }}</span>
     <span v-else class="flex-1 sm:hidden" />
     <button type="button" class="btn btn-sec btn-xs" @click="rodar">Testar</button>

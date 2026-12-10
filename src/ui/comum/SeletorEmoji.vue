@@ -48,12 +48,14 @@ onBeforeUnmount(() => {
   <div
     v-if="seletorEmoji"
     ref="pop"
-    class="fixed z-50 w-72 rounded-lg border border-fundo-0 bg-fundo-1 p-2 shadow-[0_8px_24px_#0008]"
+    class="popup fixed z-50 w-72 p-2"
     :class="!posicao && 'invisible'"
     :style="posicao"
   >
     <div class="grid grid-cols-8 gap-0.5">
-      <button v-for="e in EMOJIS" :key="e" type="button" class="rounded py-1 text-xl hover:bg-fundo-3" @click="escolher(e)">{{ e }}</button>
+      <button v-for="e in EMOJIS" :key="e" type="button" class="rounded-lg py-1 text-xl transition-transform hover:scale-115 hover:bg-hover-msg" @click="escolher(e)">
+        {{ e }}
+      </button>
     </div>
     <form @submit.prevent="outro.trim() && escolher(outro.trim())">
       <input v-model="outro" class="campo mt-2 w-full py-1.5" placeholder="Ou cole um emoji" maxlength="16" />

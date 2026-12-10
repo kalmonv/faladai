@@ -37,7 +37,7 @@ async function mudar(ev) {
     </div>
     <input type="checkbox" class="peer sr-only" :checked="valor" :disabled="ocupado" @change="mudar" />
     <span
-      class="relative h-6 w-10 flex-none rounded-full bg-cinza transition-colors peer-checked:bg-sucesso peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-destaque after:absolute after:top-[3px] after:left-[3px] after:size-[18px] after:rounded-full after:bg-white after:transition-transform after:content-[''] peer-checked:after:translate-x-4"
+      class="relative h-6 w-10 flex-none rounded-full border border-borda bg-fundo-4 transition-colors peer-checked:border-transparent peer-checked:bg-destaque peer-checked:shadow-[0_0_12px_-3px_var(--destaque)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-destaque after:absolute after:top-[3px] after:left-[3px] after:size-[18px] after:rounded-full after:bg-white after:transition-transform after:content-[''] peer-checked:after:translate-x-4"
     />
   </label>
 </template>

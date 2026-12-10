@@ -21,7 +21,8 @@ for (const [chave, consulta] of [
 }
 
 /** Gavetas das telas estreitas: esquerda = grupos e canais, direita = membros. */
-export const paineis = reactive({ esquerdo: false, direito: false });
+// esquerdo/direito: gavetas abertas (telas estreitas). lateralOculta: barra lateral escondida pelo botão do cabeçalho (md+).
+export const paineis = reactive({ esquerdo: false, direito: false, lateralOculta: false });
 
 export function fecharPaineis() {
   paineis.esquerdo = false;

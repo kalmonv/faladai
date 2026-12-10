@@ -28,10 +28,16 @@ const pedirDeNovo = () => agir(() => app.pedirEntrada(props.g.id));
 
 <template>
   <div class="flex flex-1 items-center justify-center overflow-y-auto p-6">
-    <div class="max-w-[440px] text-center text-texto-fraco">
-      <h2 class="mb-2 text-lg font-semibold text-texto"><span v-if="tela.icone" class="mr-1.5" :class="tela.icone"></span>{{ tela.titulo }}</h2>
+    <div class="vidro-forte flex max-w-[440px] flex-col items-center rounded-2xl p-6 text-center text-texto-fraco">
+      <span
+        v-if="tela.icone"
+        class="mb-3 grid size-12 place-items-center rounded-2xl bg-linear-to-br from-[var(--a3)] to-[var(--a1)] text-2xl text-white shadow-[0_8px_20px_-8px_var(--a1)]"
+      >
+        <span :class="tela.icone"></span>
+      </span>
+      <h2 class="mb-2 text-lg font-semibold text-texto">{{ tela.titulo }}</h2>
       <p>{{ tela.texto }}</p>
-      <div class="mt-4 flex justify-center gap-2">
+      <div class="mt-5 flex justify-center gap-2">
         <button v-if="tela.pedir" type="button" class="btn btn-md" @click="pedirDeNovo">Pedir de novo</button>
         <button type="button" class="btn btn-sec btn-md" @click="sair">Sair do grupo</button>
       </div>

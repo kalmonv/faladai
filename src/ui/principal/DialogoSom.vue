@@ -143,8 +143,8 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- Acima das gavetas e do chat (z-30/z-40), abaixo do seletor de emoji (z-50), que abre a partir daqui. -->
-  <div class="fixed inset-0 z-[45] grid place-items-center bg-black/65" @keydown.esc.stop="emit('fechar')">
-    <form class="flex w-[min(440px,92vw)] flex-col gap-4 rounded-lg bg-fundo-2 p-6 shadow-2xl" @submit.prevent="salvar">
+  <div class="dialogo-fundo fixed inset-0 z-[45] grid place-items-center" @keydown.esc.stop="emit('fechar')">
+    <form class="dialogo flex w-[min(440px,92vw)] flex-col gap-4 p-6" @submit.prevent="salvar">
       <h2 class="text-xl font-semibold">Adicionar efeito sonoro</h2>
       <p class="ajuda">Escolha um arquivo ou grave, e depois o trecho de até {{ MAX_SOM_MS / 1000 }} s. O volume é igualado ao tocar.</p>
 

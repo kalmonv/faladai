@@ -142,14 +142,18 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
   <section
     v-if="quadros.length"
     ref="raiz"
-    class="flex flex-none flex-wrap content-center justify-center gap-2 overflow-hidden bg-palco p-2"
+    class="flex flex-none flex-wrap content-center justify-center gap-2 overflow-hidden border-b border-borda bg-palco/85 p-2"
     :class="!tamanhos && 'invisible'"
   >
     <div
       v-for="q in exibidos"
       :key="q.id"
-      class="relative grid flex-none cursor-pointer place-items-center overflow-hidden rounded-lg bg-fundo-0"
-      :class="[q.som ? 'outline-3 -outline-offset-3 outline-som' : q.falante && falando.has(q.falante) && 'outline-3 -outline-offset-3 outline-sucesso']"
+      class="relative grid flex-none cursor-pointer place-items-center overflow-hidden rounded-xl border border-white/10 bg-[color-mix(in_oklab,var(--a1)_18%,#11141b)] transition-shadow"
+      :class="[
+        q.som
+          ? 'shadow-[0_0_18px_-2px_var(--color-som)] outline-3 -outline-offset-3 outline-som'
+          : q.falante && falando.has(q.falante) && 'shadow-[0_0_18px_-2px_var(--color-sucesso)] outline-3 -outline-offset-3 outline-sucesso',
+      ]"
       :style="tamanhos?.get(q.id)"
       :title="q.autor && !q.eu ? 'Clique para destacar; duplo clique para tela cheia; botão direito para volume e opções' : 'Clique para destacar; duplo clique para tela cheia'"
       @click="alternarFoco(q.id)"
@@ -161,7 +165,7 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       <span
         v-if="q.stream && q.som"
         :key="q.som.id"
-        class="pointer-events-none absolute top-2 right-2 grid min-w-8 animate-balao-som place-items-center rounded-full border border-som bg-fundo-0/90 px-1 text-lg leading-8 shadow"
+        class="pointer-events-none absolute top-2 right-2 grid min-w-8 animate-balao-som place-items-center rounded-full border border-som bg-black/70 px-1 text-lg leading-8 shadow"
         aria-hidden="true"
       >
         <template v-if="q.som.emoji">{{ q.som.emoji }}</template>
@@ -171,20 +175,20 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       <button
         v-else-if="!q.tela.assistindo"
         type="button"
-        class="flex flex-col items-center gap-1.5 rounded-lg bg-black/40 px-4 py-2.5 text-sm hover:bg-black/60"
+        class="flex flex-col items-center gap-1.5 rounded-xl border border-white/15 bg-black/40 px-4 py-2.5 text-sm text-white backdrop-blur-sm hover:bg-black/60"
         title="Começar a receber esta tela"
         @click.stop="assistir(q.tela)"
         @dblclick.stop
       >
         <span class="icon-[lucide--monitor-play] text-3xl"></span>Assistir
       </button>
-      <div v-else class="flex flex-col items-center gap-1.5 text-sm text-texto-fraco">
+      <div v-else class="flex flex-col items-center gap-1.5 text-sm text-white/70">
         <span class="icon-[lucide--loader-circle] animate-spin text-3xl"></span>Conectando…
       </div>
       <button
         v-if="q.tela?.assistindo"
         type="button"
-        class="absolute top-2 right-2 grid size-7 place-items-center rounded bg-black/65 hover:bg-black/85"
+        class="absolute top-2 right-2 grid size-8 place-items-center rounded-lg bg-black/55 text-white backdrop-blur-sm hover:bg-black/80"
         title="Parar de assistir"
         aria-label="Parar de assistir"
         @click.stop="pararDeAssistir(q)"
@@ -192,7 +196,7 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
       >
         <span class="icon-[lucide--eye-off]"></span>
       </button>
-      <div class="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded bg-black/65 px-2 py-0.5 text-[13px]">
+      <div class="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-lg bg-black/55 px-2 py-0.5 text-[13px] text-white backdrop-blur-sm">
         <span v-if="q.icone" class="mr-1" :class="q.icone"></span>{{ q.texto }}
       </div>
     </div>

@@ -1,9 +1,21 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-espaco="oceano" data-modo="escuro" data-leve="sim">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#1e1f22" />
+    <meta name="theme-color" content="#0b0f18" />
+    <script>
+      // Aplica o tema salvo antes de o app carregar (sem piscar as cores padrão). Espelha src/ui/tema.js.
+      try {
+        var t = JSON.parse(localStorage.getItem('faladai:tema') || 'null');
+        if (t) {
+          var h = document.documentElement;
+          if (typeof t.espaco === 'string') h.dataset.espaco = t.espaco;
+          if (typeof t.claro === 'boolean') h.dataset.modo = t.claro ? 'claro' : 'escuro';
+          if (typeof t.leve === 'boolean') h.dataset.leve = t.leve ? 'sim' : 'nao';
+        }
+      } catch (e) {}
+    </script>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <title>Fala dai Chefe - Grupos, mensagens, videos</title>
   </head>

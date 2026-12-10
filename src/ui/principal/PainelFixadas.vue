@@ -17,13 +17,13 @@ const desafixar = (m) => agir(() => app.fixarMensagem(props.g.id, m.id, false), 
 
 <template>
   <div
-    class="absolute top-[50px] right-2 z-20 flex max-h-[70%] w-[min(440px,calc(100%-16px))] flex-col overflow-hidden rounded-lg border border-fundo-0 bg-fundo-1 shadow-2xl"
+    class="popup absolute top-[56px] right-2 z-20 flex max-h-[70%] w-[min(440px,calc(100%-16px))] flex-col overflow-hidden p-0"
     @keydown.esc.stop="emit('fechar')"
   >
-    <div class="flex items-center gap-2 border-b border-fundo-0 px-3 py-2">
-      <span class="icon-[lucide--pin]"></span>
+    <div class="flex items-center gap-2 border-b border-borda py-2 pr-2 pl-3">
+      <span class="icon-[lucide--pin] text-texto-fraco"></span>
       <span class="flex-1 font-semibold">Fixadas em #{{ canal.nome }}</span>
-      <button type="button" class="mini p-1" title="Fechar" @click="emit('fechar')"><span class="icon-[lucide--x]"></span></button>
+      <button type="button" class="mini grid size-8 place-items-center rounded-lg hover:bg-hover-msg" title="Fechar" @click="emit('fechar')"><span class="icon-[lucide--x]"></span></button>
     </div>
     <p v-if="!lista.length" class="ajuda p-3">
       Nenhuma mensagem fixada neste canal.
@@ -34,7 +34,7 @@ const desafixar = (m) => agir(() => app.fixarMensagem(props.g.id, m.id, false), 
         <button
           v-if="souAdmin"
           type="button"
-          class="mini absolute top-1 right-1 hidden rounded p-1 text-xs hover:bg-fundo-4 group-hover:block toque:block"
+          class="mini absolute top-1 right-1 hidden rounded-md p-1 text-xs hover:bg-fundo-4 group-hover:block toque:block"
           title="Desafixar"
           @click.stop="desafixar(m)"
         >

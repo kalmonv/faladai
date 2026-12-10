@@ -10,6 +10,7 @@ import Configuracoes from './config/Configuracoes.vue';
 import DialogoTexto from './comum/DialogoTexto.vue';
 import SeletorEmoji from './comum/SeletorEmoji.vue';
 import MenuVoz from './comum/MenuVoz.vue';
+import FundoAurora from './comum/FundoAurora.vue';
 
 const { app } = usarApp();
 const temIdentidade = doApp(() => app.temIdentidade);
@@ -37,6 +38,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', aoMudarHash));
 </script>
 
 <template>
+  <FundoAurora />
   <Principal v-if="temIdentidade" />
   <TelaDesbloqueio v-else-if="bloqueado" />
   <TelaInicio v-else :convite="convite" />

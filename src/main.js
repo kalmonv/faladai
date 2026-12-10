@@ -5,6 +5,9 @@ import { proverApp } from './ui/contexto.js';
 import { iniciarNotificacoes } from './ui/notificacoes.js';
 import { iniciarTeclasVoz } from './ui/teclasVoz.js';
 import Raiz from './ui/Raiz.vue';
+import { iniciarTema } from './ui/tema.js';
+
+iniciarTema();
 
 // ?perfil=outro usa outra identidade/banco: útil para testar duas pessoas no mesmo navegador.
 const perfil = new URLSearchParams(location.search).get('perfil') || 'principal';

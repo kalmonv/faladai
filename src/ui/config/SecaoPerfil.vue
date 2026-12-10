@@ -67,7 +67,7 @@ const removerFoto = () => agir(() => app.definirFoto(null), 'Remover sua foto de
   <Bloco titulo="Sua identidade">
     <p class="ajuda">Não existe conta: você é esta chave, gerada neste aparelho. Ela assina tudo o que você publica.</p>
     <div class="flex flex-wrap items-center gap-2">
-      <code class="rounded bg-fundo-0 px-2.5 py-1.5 font-mono text-[13px]" :title="pub">{{ `${curta(pub)}…${pub.slice(-6)}` }}</code>
+      <code class="rounded-lg border border-borda bg-fundo-0 px-2.5 py-1.5 font-mono text-[13px]" :title="pub">{{ `${curta(pub)}…${pub.slice(-6)}` }}</code>
       <button type="button" class="btn btn-sec btn-md" @click="copiarChave">Copiar chave pública</button>
     </div>
   </Bloco>

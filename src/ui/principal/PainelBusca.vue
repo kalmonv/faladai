@@ -23,12 +23,15 @@ onMounted(() => campo.value?.focus());
 
 <template>
   <div
-    class="absolute top-[50px] right-2 z-20 flex max-h-[70%] w-[min(440px,calc(100%-16px))] flex-col overflow-hidden rounded-lg border border-fundo-0 bg-fundo-1 shadow-2xl"
+    class="popup absolute top-[56px] right-2 z-20 flex max-h-[70%] w-[min(440px,calc(100%-16px))] flex-col overflow-hidden p-0"
     @keydown.esc.stop="emit('fechar')"
   >
-    <div class="flex items-center gap-2 border-b border-fundo-0 p-2">
-      <input ref="campo" v-model="termo" type="search" class="campo min-w-0 flex-1 py-1.5" placeholder="Buscar mensagens" maxlength="100" />
-      <button type="button" class="mini p-1" title="Fechar" @click="emit('fechar')"><span class="icon-[lucide--x]"></span></button>
+    <div class="flex items-center gap-2 border-b border-borda p-2">
+      <div class="relative min-w-0 flex-1">
+        <span class="icon-[lucide--search] pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-texto-fraco"></span>
+        <input ref="campo" v-model="termo" type="search" class="campo w-full py-1.5 pl-8" placeholder="Buscar mensagens" maxlength="100" />
+      </div>
+      <button type="button" class="mini grid size-8 place-items-center rounded-lg hover:bg-hover-msg" title="Fechar" @click="emit('fechar')"><span class="icon-[lucide--x]"></span></button>
     </div>
     <p class="ajuda px-3 pt-2">{{ aviso }}</p>
     <div class="overflow-y-auto p-1">

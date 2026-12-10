@@ -1,14 +1,15 @@
 <script setup>
-// Coluna 2: nome do grupo (com silenciar), convite, canais de texto (com não lidas) e de voz
+// Barra lateral (sem caixa, estilo Arc): seletor de grupo, convite e silenciar no topo; seções recolhíveis de canais de texto (com não lidas) e de voz
 // (com quem está em cada um), painel da voz conectada e o rodapé com status, microfone, fone e configurações.
 // O dono renomeia, reordena e apaga canais pelos botões que aparecem ao passar o mouse (ou sempre, no toque).
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { nav, pedirTexto, selecionar, abrirConfiguracoes, abrirMenuVoz } from '../estado-ui.js';
 import { canaisVisiveis } from '../../core/estado.js';
 import { agir, copiar, nomeNoGrupo } from '../util.js';
 import Avatar from '../comum/Avatar.vue';
 import PainelVoz from './PainelVoz.vue';
+import SeletorGrupo from './SeletorGrupo.vue';
 
 const props = defineProps({ g: { type: Object, default: null } });
 const { app } = usarApp();
@@ -126,45 +127,58 @@ const fora = (ev) => menuStatus.value && !raizMenu.value?.contains(ev.target) &&
 document.addEventListener('pointerdown', fora, true);
 onBeforeUnmount(() => document.removeEventListener('pointerdown', fora, true));
 
-const canalBase = 'flex min-w-0 flex-1 items-center gap-1 truncate rounded px-2 py-1.5 text-left toque:py-2.5';
+// Item ativo = cartão sólido com sombra (.item-ativo); os outros sem fundo, só no hover.
+const canalBase = 'flex min-w-0 flex-1 items-center gap-2 truncate rounded-[10px] px-2.5 py-1.5 text-left transition-colors toque:py-2.5';
 const canalClasse = (ativo, naoLido) => [
   canalBase,
-  ativo ? 'bg-fundo-3 text-white' : naoLido ? 'font-semibold text-white hover:bg-fundo-3' : 'text-texto-fraco hover:bg-fundo-3 hover:text-texto',
+  ativo ? 'item-ativo font-medium' : naoLido ? 'font-semibold text-texto hover:bg-hover-msg' : 'text-texto-fraco hover:bg-hover-msg hover:text-texto',
 ];
-const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 toque:py-1';
+const botaoGerenciar = 'mini rounded-md px-1 text-xs hover:bg-fundo-4 toque:px-1.5 toque:py-1';
+const botaoTopo = 'mini grid size-8 flex-none place-items-center rounded-lg text-[15px] hover:bg-hover-msg';
+
+// Seções recolhíveis (só nesta sessão).
+const fechadas = reactive({ texto: false, voz: false });
+const secao = 'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-[13px] font-semibold text-texto-fraco hover:bg-hover-msg hover:text-texto';
 </script>
 
 <template>
-  <aside class="flex min-w-0 flex-col bg-fundo-1">
-    <template v-if="g">
-      <div class="flex items-center gap-1 border-b border-fundo-0 py-2 pr-2 pl-4">
-        <span class="min-w-0 flex-1 truncate py-1.5 font-bold">{{ estado.nome ?? 'Sincronizando…' }}</span>
+  <!-- Barra lateral sem caixa (fica direto sobre o "vidro da janela"); na gaveta do celular vira um painel de vidro. -->
+  <aside class="vidro flex min-w-0 flex-col overflow-hidden rounded-2xl md:rounded-none md:border-0 md:bg-transparent md:shadow-none md:backdrop-blur-none">
+    <div class="flex flex-none items-center gap-0.5 px-1.5 pt-1.5 pb-2 md:px-0 md:pt-0">
+      <SeletorGrupo :g="g" />
+      <template v-if="g">
+        <button type="button" :class="botaoTopo" title="Copiar convite" @click="copiarConvite"><span class="icon-[lucide--user-plus]"></span></button>
+        <button v-if="g.souAdmin" type="button" :class="botaoTopo" title="Revogar convite (gera um link novo)" @click="revogarConvite">
+          <span class="icon-[lucide--refresh-cw]"></span>
+        </button>
         <button
           type="button"
-          class="mini p-1"
+          :class="botaoTopo"
           :title="silenciado ? 'Grupo silenciado: clique para voltar a notificar' : 'Silenciar notificações deste grupo'"
           @click="alternarSilencio"
         >
           <span :class="silenciado ? 'icon-[lucide--bell-off]' : 'icon-[lucide--bell]'"></span>
         </button>
-      </div>
-      <div class="mx-3 mt-3 flex gap-1.5">
-        <button type="button" class="btn flex-1" @click="copiarConvite">Copiar convite</button>
-        <button v-if="g.souAdmin" type="button" class="btn btn-sec px-3" title="Revogar convite (gera um link novo)" @click="revogarConvite">
-          <span class="icon-[lucide--refresh-cw]"></span>
-        </button>
-      </div>
+      </template>
+    </div>
 
-      <div class="flex flex-1 flex-col overflow-y-auto pb-2">
-        <div class="flex items-center justify-between px-4 pt-4 pb-1 text-xs font-bold text-texto-fraco">
-          <span>CANAIS DE TEXTO</span>
-          <button v-if="souDono" type="button" class="mini" title="Criar canal" @click="criarCanal('texto')"><span class="icon-[lucide--plus]"></span></button>
+    <template v-if="g">
+      <div class="flex flex-1 flex-col overflow-y-auto px-1.5 pb-2 md:px-0">
+        <div class="flex items-center">
+          <button type="button" :class="secao" :aria-expanded="!fechadas.texto" @click="fechadas.texto = !fechadas.texto">
+            <span class="text-sm">💬</span> Texto
+            <span class="icon-[lucide--chevron-down] ml-auto transition-transform" :class="fechadas.texto && '-rotate-90'"></span>
+          </button>
+          <button v-if="souDono" type="button" :class="botaoGerenciar" class="ml-0.5" title="Criar canal de texto" @click="criarCanal('texto')">
+            <span class="icon-[lucide--plus]"></span>
+          </button>
         </div>
-        <div v-for="(c, i) in textos" :key="c.id" class="group relative mx-2 flex items-center">
+        <div v-for="(c, i) in textos" v-show="!fechadas.texto" :key="c.id" class="group relative mx-0.5 flex items-center">
           <!-- bolinha de não lidas, como no Discord -->
-          <span v-if="c.naoLidas && c.id !== nav.canal" class="absolute -left-2 h-2 w-1 rounded-r-full bg-white" />
+          <span v-if="c.naoLidas && c.id !== nav.canal" class="absolute -left-2 h-2 w-1 rounded-r-full bg-texto" />
           <button type="button" :class="canalClasse(c.id === nav.canal, !!c.naoLidas)" @click="selecionar(g.id, c.id)">
-            <span class="reticencias flex-1"># {{ c.nome }}</span>
+            <span class="icon-[lucide--hash] flex-none opacity-70"></span>
+            <span class="reticencias flex-1">{{ c.nome }}</span>
             <span
               v-if="c.naoLidas?.mencoes"
               class="grid min-w-4 flex-none place-items-center rounded-full bg-perigo px-1 text-[10px] leading-4 font-bold text-white"
@@ -181,14 +195,20 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
           </span>
         </div>
 
-        <div class="flex items-center justify-between px-4 pt-4 pb-1 text-xs font-bold text-texto-fraco">
-          <span>CANAIS DE VOZ</span>
-          <button v-if="souDono" type="button" class="mini" title="Criar canal" @click="criarCanal('voz')"><span class="icon-[lucide--plus]"></span></button>
+        <div class="mt-3 border-t border-borda pt-2"></div>
+        <div class="flex items-center">
+          <button type="button" :class="secao" :aria-expanded="!fechadas.voz" @click="fechadas.voz = !fechadas.voz">
+            <span class="text-sm">🔊</span> Voz
+            <span class="icon-[lucide--chevron-down] ml-auto transition-transform" :class="fechadas.voz && '-rotate-90'"></span>
+          </button>
+          <button v-if="souDono" type="button" :class="botaoGerenciar" class="ml-0.5" title="Criar canal de voz" @click="criarCanal('voz')">
+            <span class="icon-[lucide--plus]"></span>
+          </button>
         </div>
-        <template v-for="(c, i) in vozes" :key="c.id">
-          <div class="group mx-2 flex items-center">
+        <template v-for="(c, i) in fechadas.voz ? [] : vozes" :key="c.id">
+          <div class="group mx-0.5 flex items-center">
             <button type="button" :class="canalClasse(c.conectado, false)" @click="entrarVoz(c.id)">
-              <span class="icon-[lucide--volume-2] flex-none"></span>
+              <span class="icon-[lucide--volume-2] flex-none opacity-70"></span>
               <span class="reticencias">{{ c.nome }}</span>
             </button>
             <span v-if="souDono" class="hidden flex-none items-center group-focus-within:flex group-hover:flex toque:flex">
@@ -203,8 +223,8 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
             v-for="p in c.participantes"
             :key="p.chave"
             :type="p.chave === 'eu' ? undefined : 'button'"
-            class="mx-2 flex items-center gap-2 rounded py-0.5 pr-2 pl-7 text-left text-sm text-texto-fraco"
-            :class="p.chave !== 'eu' && 'hover:bg-fundo-3 hover:text-texto toque:py-1.5'"
+            class="mx-0.5 flex items-center gap-2 rounded-lg py-0.5 pr-2 pl-8 text-left text-sm text-texto-fraco"
+            :class="p.chave !== 'eu' && 'hover:bg-hover-msg hover:text-texto toque:py-1.5'"
             :title="p.chave === 'eu' ? undefined : 'Volume e opções'"
             @click="p.chave !== 'eu' && abrirMenuVoz($event, g.id, c.id, p.autor)"
           >
@@ -227,10 +247,11 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
     <PainelVoz v-if="voz.ativa" />
 
     <!-- Rodapé sempre visível: dá acesso às configurações mesmo sem grupo. -->
-    <div ref="raizMenu" class="relative flex items-center gap-1 bg-rodape px-2 py-2">
+    <!-- Cartão "eu": status, microfone, fone e configurações. -->
+    <div ref="raizMenu" class="bloco-sutil relative m-1.5 mt-0 flex items-center gap-0.5 p-1.5 md:mx-0 md:mb-0">
       <div
         v-if="menuStatus"
-        class="absolute bottom-full left-2 z-10 mb-1 w-56 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-0 py-1 shadow-xl"
+        class="popup absolute bottom-full left-0 z-10 mb-1.5 w-56"
         role="menu"
       >
         <button
@@ -238,7 +259,7 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
           :key="s.id"
           type="button"
           role="menuitem"
-          class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-fundo-3"
+          class="popup-item py-2 text-sm"
           @click="escolherStatus(s.id)"
         >
           <span class="size-2.5 flex-none rounded-full" :class="s.cor" />
@@ -249,7 +270,7 @@ const botaoGerenciar = 'mini rounded px-1 text-xs hover:bg-fundo-4 toque:px-1.5 
       </div>
       <button
         type="button"
-        class="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-fundo-3"
+        class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-0.5 text-left hover:bg-hover-msg"
         title="Mudar status"
         @click="menuStatus = !menuStatus"
       >

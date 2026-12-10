@@ -88,7 +88,7 @@ const escolherModo = (m) => agir(() => app.voz.definirLimiar(m ? limiar.value : 
       <div class="medidor h-3">
         <div class="h-full transition-[width] duration-75" :class="passou ? 'bg-sucesso' : 'bg-alerta'" :style="{ width: pct(nivel) }" />
       </div>
-      <div v-if="manual" class="absolute -top-1 -bottom-1 w-0.5 bg-white" :style="{ left: pct(limiar) }" />
+      <div v-if="manual" class="absolute -top-1 -bottom-1 w-0.5 rounded-full bg-texto" :style="{ left: pct(limiar) }" />
     </div>
     <label v-if="manual" class="block">
       <span class="flex justify-between text-xs text-texto-fraco"><span>Limiar</span><span>{{ limiar }} dB</span></span>

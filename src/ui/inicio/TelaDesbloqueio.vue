@@ -35,10 +35,13 @@ async function apagar() {
 </script>
 
 <template>
-  <div class="grid min-h-full place-items-center bg-fundo-0 p-6">
-    <section class="flex w-full max-w-sm flex-col items-center gap-4 rounded-xl bg-fundo-2 p-6 shadow-2xl">
-      <Avatar :pub="quem?.pub" :nome="quem?.nome" tamanho="size-16 text-xl" />
-      <h1 class="text-lg font-semibold text-white">{{ quem?.nome ?? 'faladai' }}</h1>
+  <!-- Sem fundo próprio: a aurora aparece atrás do cartão. -->
+  <div class="grid min-h-full place-items-center p-6">
+    <section class="dialogo flex w-full max-w-sm flex-col items-center gap-4 p-6">
+      <div class="rounded-full p-1 shadow-[0_0_30px_-6px_var(--a1)] ring-2 ring-[color-mix(in_oklab,var(--a1)_60%,transparent)]">
+        <Avatar :pub="quem?.pub" :nome="quem?.nome" tamanho="size-16 text-xl" />
+      </div>
+      <h1 class="text-lg font-semibold text-texto">{{ quem?.nome ?? 'faladai' }}</h1>
       <form class="flex w-full flex-col gap-3" @submit.prevent="abrir">
         <label for="senha-aparelho" class="text-sm text-texto-fraco">Senha deste aparelho</label>
         <input

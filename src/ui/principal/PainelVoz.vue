@@ -147,31 +147,46 @@ function segurar(ev, sim) {
 
 // Ícone em cima e rótulo embaixo: quatro botões cabem na coluna de canais.
 const botao = (ligado, alerta = false) => [
-  'flex flex-1 flex-col items-center gap-0.5 rounded px-1 py-1.5 text-[11px] leading-none [&>span:first-child]:text-base',
-  alerta ? 'bg-alerta/20 text-alerta' : ligado ? 'bg-sucesso text-white' : 'bg-fundo-3 hover:bg-fundo-4',
+  'flex flex-1 flex-col items-center gap-1 rounded-lg border px-1 py-1.5 text-[11px] leading-none transition-colors [&>span:first-child]:text-base',
+  alerta
+    ? 'border-alerta/30 bg-alerta/15 text-alerta'
+    : ligado
+      ? 'border-transparent bg-sucesso text-white shadow-[0_4px_12px_-4px_var(--color-sucesso)]'
+      : 'border-borda bg-fundo-3 hover:bg-fundo-4',
 ];
 </script>
 
 <template>
-  <div class="border-b border-fundo-1 bg-rodape px-3 py-2">
+  <!-- Cartão da voz conectada, acima do cartão "eu" na coluna de canais. -->
+  <div class="bloco-sutil mx-1.5 mb-1.5 p-2.5 md:mx-0">
     <div class="flex items-center justify-between gap-2">
       <div class="min-w-0">
-        <div class="text-sm font-semibold text-sucesso">Voz conectada</div>
+        <div class="flex items-center gap-1.5 text-sm font-semibold text-sucesso">
+          <span class="size-2 flex-none rounded-full motion-safe:animate-pulse bg-sucesso shadow-[0_0_8px_var(--color-sucesso)]"></span>
+          Voz conectada
+        </div>
         <div class="truncate text-xs text-texto-fraco">{{ v.local }}</div>
       </div>
-      <button type="button" class="text-lg text-perigo hover:text-white" title="Desconectar" @click="app.voz.sair()"><span class="icon-[lucide--phone-off]"></span></button>
+      <button
+        type="button"
+        class="grid size-8 flex-none place-items-center rounded-lg text-lg text-perigo transition-colors hover:bg-perigo hover:text-white"
+        title="Desconectar"
+        @click="app.voz.sair()"
+      >
+        <span class="icon-[lucide--phone-off]"></span>
+      </button>
     </div>
-    <div v-if="v.semMic" class="mt-2 flex items-center gap-2 rounded bg-alerta/10 px-2 py-1.5 text-xs text-alerta">
+    <div v-if="v.semMic" class="mt-2 flex items-center gap-2 rounded-lg bg-alerta/10 px-2 py-1.5 text-xs text-alerta">
       <span class="icon-[lucide--ear] flex-none"></span>
       <span class="flex-1" :title="v.motivo">Só ouvindo — sem microfone</span>
       <button type="button" class="btn btn-xs flex-none" @click="tentarMicrofone">Tentar de novo</button>
     </div>
-    <div v-if="v.silenciado" class="mt-2 rounded bg-perigo/15 px-2 py-1.5 text-xs text-perigo"><span class="icon-[lucide--ban]"></span> Um admin silenciou você nesta voz</div>
+    <div v-if="v.silenciado" class="mt-2 rounded-lg bg-perigo/15 px-2 py-1.5 text-xs text-perigo"><span class="icon-[lucide--ban]"></span> Um admin silenciou você nesta voz</div>
     <button
       v-else-if="v.ptt"
       type="button"
-      class="mt-2 w-full touch-none rounded py-2 text-sm font-semibold select-none"
-      :class="v.apertado ? 'bg-sucesso text-white' : 'bg-fundo-3 hover:bg-fundo-4'"
+      class="mt-2 w-full touch-none rounded-lg border py-2 text-sm font-semibold transition-colors select-none"
+      :class="v.apertado ? 'border-transparent bg-sucesso text-white shadow-[0_0_16px_-2px_var(--color-sucesso)]' : 'border-borda bg-fundo-3 hover:bg-fundo-4'"
       :title="`Segure para falar (ou a tecla ${v.tecla})`"
       @pointerdown="segurar($event, true)"
       @pointerup="segurar($event, false)"
@@ -203,18 +218,18 @@ const botao = (ligado, alerta = false) => [
         </button>
         <div
           v-if="menuTela"
-          class="absolute right-0 bottom-full left-0 z-20 mb-1 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-0 py-1 shadow-xl"
+          class="popup absolute right-0 bottom-full left-0 z-20 mb-1.5"
           role="menu"
           aria-label="Compartilhar tela"
         >
-          <div class="px-3 pt-1 pb-1.5 text-[11px] font-bold text-texto-fraco">{{ v.tela ? 'TROCAR O MODO' : 'COMPARTILHAR TELA' }}</div>
+          <div class="popup-titulo">{{ v.tela ? 'Trocar o modo' : 'Compartilhar tela' }}</div>
           <button
             v-for="m in tela.modos"
             :key="m.id"
             type="button"
             role="menuitemradio"
             :aria-checked="m.id === tela.modo"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-fundo-3 toque:py-2.5"
+            class="popup-item toque:py-2.5"
             @click="escolherModoTela(m.id)"
           >
             <span :class="m.icone" class="flex-none"></span>
@@ -224,11 +239,12 @@ const botao = (ligado, alerta = false) => [
             </span>
             <span v-if="m.id === tela.modo" class="icon-[lucide--check] flex-none text-xs"></span>
           </button>
+          <div v-if="v.tela" class="popup-sep" />
           <button
             v-if="v.tela"
             type="button"
             role="menuitem"
-            class="mt-1 flex w-full items-center gap-2 border-t border-fundo-3 px-3 py-1.5 text-left text-sm text-perigo hover:bg-fundo-3 toque:py-2.5"
+            class="popup-item text-sm text-perigo toque:py-2.5"
             @click="pararTela"
           >
             <span class="icon-[lucide--monitor-off] flex-none"></span> Parar de compartilhar
@@ -251,11 +267,11 @@ const botao = (ligado, alerta = false) => [
         </button>
         <div
           v-if="menuEfeito"
-          class="absolute right-0 bottom-full z-20 mb-1 w-56 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-0 py-1 shadow-xl"
+          class="popup absolute right-0 bottom-full z-20 mb-1.5 w-56"
           role="menu"
           aria-label="Efeito de voz"
         >
-          <div class="px-3 pt-1 pb-1.5 text-[11px] font-bold text-texto-fraco">EFEITO DE VOZ</div>
+          <div class="popup-titulo">Efeito de voz</div>
           <button
             v-for="e in efeito.opcoes"
             :key="e.id"
@@ -264,7 +280,7 @@ const botao = (ligado, alerta = false) => [
             :aria-checked="e.id === efeito.escolhido"
             :disabled="!e.suportado"
             :title="e.suportado ? e.descricao : 'Este navegador não suporta este efeito'"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-fundo-3 disabled:opacity-40 toque:py-2.5"
+            class="popup-item text-sm toque:py-2.5"
             @click="escolherEfeito(e.id)"
           >
             <span :class="e.icone" class="flex-none"></span>

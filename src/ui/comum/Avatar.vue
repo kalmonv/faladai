@@ -22,7 +22,14 @@ const fala = computed(() => !!props.falante && (tick.value, !!app.voz.atual) && 
 const som = computed(() => (props.falante && (tick.value, app.voz.atual) ? app.voz.somDe(props.falante) : null));
 // Tocando um som vale mais que falando: deixa claro que o barulho é o efeito, não a voz.
 const anel = computed(() =>
-  props.semAnel ? null : som.value ? 'shadow-[0_0_0_2px_var(--color-fundo-1),0_0_0_4px_var(--color-som)]' : fala.value ? 'shadow-[0_0_0_2px_var(--color-fundo-1),0_0_0_4px_var(--color-sucesso)]' : null,
+  // Anel com um "respiro" sólido (--f1) entre o avatar e a cor, e um brilho suave em volta.
+  props.semAnel
+    ? null
+    : som.value
+      ? 'shadow-[0_0_0_2px_var(--f1),0_0_0_4px_var(--color-som),0_0_14px_2px_var(--color-som)]'
+      : fala.value
+        ? 'shadow-[0_0_0_2px_var(--f1),0_0_0_4px_var(--color-sucesso),0_0_14px_2px_var(--color-sucesso)]'
+        : null,
 );
 const foto = computed(() => {
   tick.value;
@@ -46,7 +53,7 @@ const TITULO_STATUS = { online: 'Disponível', ausente: 'Ausente', ocupado: 'Nã
     </div>
     <span
       v-if="status && COR_STATUS[status]"
-      class="absolute -right-0.5 -bottom-0.5 size-[38%] max-h-3.5 max-w-3.5 min-h-2 min-w-2 rounded-full border-2 border-fundo-1"
+      class="absolute -right-0.5 -bottom-0.5 size-[38%] max-h-3.5 max-w-3.5 min-h-2 min-w-2 rounded-full border-2 border-[var(--f1)]"
       :class="COR_STATUS[status]"
       :title="TITULO_STATUS[status]"
     />
@@ -54,7 +61,7 @@ const TITULO_STATUS = { online: 'Disponível', ausente: 'Ausente', ocupado: 'Nã
     <span
       v-if="som && !semAnel"
       :key="som.id"
-      class="pointer-events-none absolute -top-2 -right-2.5 z-10 grid min-w-5 animate-balao-som place-items-center rounded-full border border-som bg-fundo-0 px-0.5 text-xs leading-5 shadow"
+      class="pointer-events-none absolute -top-2 -right-2.5 z-10 grid min-w-5 animate-balao-som place-items-center rounded-full border border-som bg-[var(--f2)] px-0.5 text-xs leading-5 shadow"
       aria-hidden="true"
     >
       <template v-if="som.emoji">{{ som.emoji }}</template>

@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="pt-br" data-espaco="oceano" data-modo="escuro" data-leve="sim">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>faladai — demo organização estilo Arc</title>
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<style>
+  /* ===== Mesmas cores do app (estilo.css) ===== */
+  [data-espaco='oceano'] { --a1:#2f7bff; --a2:#00c6ff; --a3:#4facfe; --a4:#a18cd1; --destaque:#2f6fed; }
+  [data-espaco='aurora'] { --a1:#7c5cff; --a2:#ff6ad5; --a3:#36d1dc; --a4:#ffb86b; --destaque:#7357f6; }
+  [data-espaco='brasil'] { --a1:#00b37e; --a2:#ffd23f; --a3:#00a6fb; --a4:#3ee08f; --destaque:#007a56; }
+  [data-espaco='por-do-sol'] { --a1:#ff5e62; --a2:#ff9966; --a3:#f8a5c2; --a4:#c33764; --destaque:#c4363f; }
+  [data-espaco='neon'] { --a1:#8e2de2; --a2:#ff0080; --a3:#4a00e0; --a4:#7928ca; --destaque:#8e2de2; }
+
+  :root {
+    --f0: color-mix(in oklab, var(--a1) 7%, #090b11);
+    --f1: color-mix(in oklab, var(--a1) 8%, #11141b);
+    --f2: color-mix(in oklab, var(--a1) 8%, #171a23);
+    --f3: color-mix(in oklab, var(--a1) 12%, #21252f);
+    --f4: color-mix(in oklab, var(--a1) 18%, #292e3b);
+    --texto: #e7eaf2; --fraco: #9aa2b4;
+    --borda: color-mix(in oklab, var(--texto) 12%, transparent);
+    --hover: color-mix(in oklab, var(--texto) 6%, transparent);
+    --brilho: rgb(255 255 255 / .07);
+    /* o "cartão sólido" do item ativo (o "Spotify" do Arc) */
+    --cartao: color-mix(in oklab, var(--a1) 14%, #2b303d);
+    --sombra-cartao: 0 1px 2px rgb(0 0 0 / .35), 0 6px 16px -6px rgb(0 0 0 / .5);
+    --vidro-janela: 62%;   /* quanto o "vidro da janela" cobre a aurora */
+    --alfa-chat: 100%;
+    --aurora: .55;
+    --sucesso: #23a55a; --perigo: #da373c;
+  }
+  [data-modo='claro'] {
+    --f0: color-mix(in oklab, var(--a1) 6%, #e9ecf3);
+    --f1: color-mix(in oklab, var(--a1) 5%, #f3f5f9);
+    --f2: #ffffff;
+    --f3: color-mix(in oklab, var(--a1) 9%, #e3e7ef);
+    --f4: color-mix(in oklab, var(--a1) 16%, #d8dde8);
+    --texto: #1a1f2e; --fraco: #515a6e;
+    --brilho: rgb(255 255 255 / .8);
+    --cartao: #ffffff;
+    --sombra-cartao: 0 1px 2px rgb(30 40 80 / .12), 0 6px 16px -8px rgb(30 40 80 / .25);
+    --vidro-janela: 55%;
+    --aurora: .45;
+    --sucesso: #178a48;
+  }
+  [data-leve='nao'] { --alfa-chat: 86%; }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: "Inter", system-ui, "Segoe UI", Roboto, sans-serif; font-size: 14px; color: var(--texto); background: var(--f0); overflow: hidden; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  svg.lucide { width: 16px; height: 16px; stroke-width: 2; flex-shrink: 0; }
+
+  /* ===== Aurora + "vidro da janela" (a barra lateral fica direto sobre isto, sem caixa) ===== */
+  .aurora { position: fixed; inset: 0; overflow: hidden; opacity: var(--aurora); }
+  .mancha { position: absolute; border-radius: 50%; }
+  .m1 { width: 70vmax; height: 70vmax; top: -30%; left: -20%; background: radial-gradient(closest-side, var(--a1), transparent); }
+  .m2 { width: 70vmax; height: 70vmax; bottom: -35%; right: -20%; background: radial-gradient(closest-side, var(--a2), transparent); }
+  .m3 { width: 50vmax; height: 50vmax; top: 25%; left: 30%; background: radial-gradient(closest-side, var(--a3), transparent); }
+  .m4 { width: 40vmax; height: 40vmax; top: -15%; right: 10%; opacity: .7; background: radial-gradient(closest-side, var(--a4), transparent); }
+  [data-leve='nao'] .m1 { animation: a 22s ease-in-out infinite alternate; }
+  [data-leve='nao'] .m2 { animation: b 26s ease-in-out infinite alternate; }
+  [data-leve='nao'] .m3 { animation: c 30s ease-in-out infinite alternate; }
+  @keyframes a { to { transform: translate(18vw, 22vh) scale(1.15); } }
+  @keyframes b { to { transform: translate(-22vw, -18vh) scale(.9); } }
+  @keyframes c { to { transform: translate(-15vw, 12vh) scale(1.25); } }
+  .janela { position: fixed; inset: 0; background: color-mix(in oklab, var(--f1) var(--vidro-janela), transparent); }
+  [data-leve='nao'] .janela { backdrop-filter: blur(30px) saturate(150%); }
+
+  /* ===== Layout ===== */
+  .app { position: relative; height: 100vh; display: flex; gap: 8px; padding: 8px 8px 8px 6px; }
+
+  /* --- barra lateral: SEM caixa --- */
+  .lateral { width: 268px; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 4px 2px; min-height: 0; }
+  .topo { display: flex; align-items: center; gap: 4px; padding: 2px 4px 8px; position: relative; }
+  .seletor { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 10px; font-weight: 650; font-size: 15px; transition: background .15s; }
+  .seletor:hover, .seletor[aria-expanded='true'] { background: var(--hover); }
+  .seletor .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seletor .chev { color: var(--fraco); }
+  .emoji-grupo { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 16px; flex: none;
+    background: linear-gradient(135deg, var(--a1), var(--a2)); box-shadow: 0 4px 12px -4px var(--a1); }
+  .icone-btn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--fraco); transition: .15s; flex: none; position: relative; }
+  .icone-btn:hover { background: var(--hover); color: var(--texto); }
+  .icone-btn.on { color: var(--texto); background: var(--hover); }
+  .ponto { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--perigo); border: 2px solid var(--f1); }
+
+  /* popup do seletor de grupos */
+  .popup { position: absolute; z-index: 20; padding: 4px; border-radius: 14px; border: 1px solid var(--borda); background: var(--f2);
+    box-shadow: 0 16px 40px -12px rgb(0 0 0 / .55), inset 0 1px 0 var(--brilho); }
+  [data-leve='nao'] .popup { background: color-mix(in oklab, var(--f2) 80%, transparent); backdrop-filter: blur(24px); }
+  .popup-titulo { padding: 6px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--fraco); }
+  .popup-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; text-align: left; }
+  .popup-item:hover { background: var(--hover); }
+  .popup-item .mini { width: 24px; height: 24px; font-size: 14px; border-radius: 7px; }
+  .popup-item .badge { margin-left: auto; }
+  .popup-sep { margin: 4px 6px; border-top: 1px solid var(--borda); }
+  .grupos-popup { top: 46px; left: 4px; right: 4px; }
+  .escondido { display: none !important; }
+
+  /* C2: grade de grupos (os "favoritos" do Arc) */
+  .grade { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 0 4px 6px; }
+  .bloco { position: relative; height: 46px; border-radius: 12px; display: grid; place-items: center; font-size: 20px;
+    background: color-mix(in oklab, var(--texto) 5%, transparent); border: 1px solid var(--borda); transition: .15s; }
+  .bloco:hover { background: color-mix(in oklab, var(--texto) 9%, transparent); }
+  .bloco.ativo { background: var(--cartao); box-shadow: var(--sombra-cartao), inset 0 1px 0 var(--brilho); border-color: transparent; }
+  .bloco .badge { position: absolute; top: -4px; right: -4px; }
+  .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; color: #fff; background: var(--perigo); }
+
+  .divisor { margin: 6px 10px; border-top: 1px solid var(--borda); }
+  .rolagem { flex: 1; min-height: 0; overflow-y: auto; padding: 0 4px; scrollbar-width: thin; scrollbar-color: var(--borda) transparent; }
+
+  /* D: seções recolhíveis */
+  .secao { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 10px; color: var(--fraco); font-size: 13px; font-weight: 600; }
+  .secao:hover { background: var(--hover); color: var(--texto); }
+  .secao .emoji { font-size: 14px; }
+  .secao .chev { margin-left: auto; transition: transform .2s; }
+  .secao[aria-expanded='false'] .chev { transform: rotate(-90deg); }
+  .lista { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 8px; }
+  .lista.fechada { display: none; }
+
+  /* B: item ativo = cartão sólido com sombra */
+  .item { width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 10px; color: var(--fraco); text-align: left; transition: background .15s, color .15s; }
+  .item:hover { background: var(--hover); color: var(--texto); }
+  .item.ativo { background: var(--cartao); color: var(--texto); box-shadow: var(--sombra-cartao), inset 0 1px 0 var(--brilho); font-weight: 550; }
+  .item.nao-lido { color: var(--texto); font-weight: 600; }
+  .item .badge { margin-left: auto; }
+  .item svg.lucide { opacity: .75; }
+  .pessoas { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 6px 30px; }
+  .pessoa { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fraco); padding: 3px 6px; border-radius: 8px; }
+  .pessoa:hover { background: var(--hover); }
+
+  .av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 13px; flex: none; position: relative; }
+  .av.p { width: 22px; height: 22px; font-size: 10px; }
+  .falando .av { box-shadow: 0 0 0 2px var(--f1), 0 0 0 4px var(--sucesso), 0 0 14px 2px var(--sucesso); }
+  .on::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--sucesso); border: 2px solid var(--f1); }
+
+  /* rodapé da lateral: voz conectada + eu (blocos sutis, não caixas pesadas) */
+  .rodape { display: flex; flex-direction: column; gap: 6px; padding: 6px 4px 0; }
+  .bloco-sutil { border-radius: 12px; border: 1px solid var(--borda); background: color-mix(in oklab, var(--texto) 4%, transparent); padding: 8px; }
+  .voz-topo { display: flex; align-items: center; gap: 8px; }
+  .voz-topo b { color: var(--sucesso); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .pulso { width: 8px; height: 8px; border-radius: 50%; background: var(--sucesso); box-shadow: 0 0 8px var(--sucesso); animation: pulso 2s infinite; }
+  @keyframes pulso { 50% { opacity: .4; } }
+  @media (prefers-reduced-motion: reduce) { .pulso, .mancha { animation: none !important; } }
+  .voz-sub { font-size: 12px; color: var(--fraco); }
+  .voz-botoes { display: flex; gap: 4px; margin-top: 8px; }
+  .voz-botoes button { flex: 1; display: grid; place-items: center; height: 30px; border-radius: 8px; background: var(--hover); border: 1px solid var(--borda); }
+  .voz-botoes button:hover { background: color-mix(in oklab, var(--texto) 10%, transparent); }
+  .voz-botoes .sair { color: var(--perigo); }
+  .voz-botoes .sair:hover { background: var(--perigo); color: #fff; }
+  .eu { display: flex; align-items: center; gap: 9px; }
+  .eu .nome { font-weight: 600; font-size: 13px; }
+  .eu .st { font-size: 11px; color: var(--fraco); }
+  .eu .acoes { margin-left: auto; display: flex; }
+
+  /* --- A: o chat é O cartão --- */
+  .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; position: relative;
+    background: color-mix(in oklab, var(--f2) var(--alfa-chat), transparent); border: 1px solid var(--borda);
+    box-shadow: 0 2px 4px rgb(0 0 0 / .2), 0 20px 50px -20px rgb(0 0 0 / .6), inset 0 1px 0 var(--brilho); }
+  [data-modo='claro'] .chat { box-shadow: 0 1px 3px rgb(30 40 80 / .1), 0 20px 50px -24px rgb(30 40 80 / .35); }
+  [data-leve='nao'] .chat { backdrop-filter: blur(30px) saturate(150%); }
+  /* cabeçalho no estilo da barra de endereço do Arc */
+  .cab { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--borda); }
+  .endereco { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; margin: 0 6px; padding: 6px 12px; border-radius: 10px;
+    background: color-mix(in oklab, var(--texto) 5%, transparent); }
+  .endereco b { font-weight: 650; }
+  .endereco .desc { color: var(--fraco); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .p2p { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fraco); }
+  .p2p i { width: 6px; height: 6px; border-radius: 50%; background: var(--sucesso); box-shadow: 0 0 6px var(--sucesso); display: inline-block; }
+
+  .mensagens { flex: 1; overflow-y: auto; padding: 8px 0 16px; scrollbar-width: thin; scrollbar-color: var(--borda) transparent; }
+  .dia { text-align: center; margin: 10px 0 2px; }
+  .dia span { font-size: 11px; color: var(--fraco); padding: 3px 12px; border-radius: 99px; border: 1px solid var(--borda); }
+  .msg { display: flex; gap: 10px; padding: 12px 16px 0; animation: entrar .3s ease-out; }
+  .msg.grudada { padding-top: 2px; }
+  @keyframes entrar { from { opacity: 0; transform: translateY(6px); } }
+  .msg .espaco { width: 34px; flex: none; }
+  .msg .corpo { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; max-width: min(75%, 620px); min-width: 0; }
+  .msg .topo-msg { display: flex; gap: 8px; align-items: baseline; padding: 0 4px; }
+  .msg .autor { font-weight: 600; font-size: 13.5px; }
+  .msg .hora { font-size: 11px; color: var(--fraco); }
+  .balao { padding: 8px 14px; border-radius: 18px; line-height: 1.45; background: var(--f3); border: 1px solid var(--borda); overflow-wrap: anywhere; }
+  .msg:not(.grudada):not(.minha) .balao { border-top-left-radius: 6px; }
+  .msg.minha { flex-direction: row-reverse; }
+  .msg.minha .corpo { align-items: flex-end; }
+  .msg.minha .balao { color: #fff; border-color: transparent; background: linear-gradient(135deg, var(--destaque), color-mix(in oklab, var(--destaque) 70%, var(--a2)));
+    box-shadow: 0 6px 18px -8px var(--destaque); }
+  .msg.minha:not(.grudada) .balao { border-top-right-radius: 6px; }
+  .mencao { padding: 0 4px; border-radius: 6px; font-weight: 600; background: color-mix(in oklab, var(--destaque) 25%, transparent); }
+  .reacoes { display: flex; gap: 4px; }
+  .reacao { display: flex; gap: 4px; align-items: center; font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--borda); background: var(--hover); }
+  .reacao.minha { border-color: var(--destaque); background: color-mix(in oklab, var(--destaque) 22%, transparent); }
+  .anexo { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 16px; background: var(--f3); border: 1px solid var(--borda); width: min(340px, 100%); }
+  .anexo .ico { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--a3), var(--a1)); }
+  .anexo small { display: block; color: var(--fraco); }
+
+  .compositor { margin: 0 12px 12px; display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 16px; background: var(--f3); border: 1px solid var(--borda); transition: .2s; }
+  .compositor:focus-within { border-color: color-mix(in oklab, var(--destaque) 70%, white); box-shadow: 0 0 0 4px color-mix(in oklab, var(--destaque) 22%, transparent); }
+  .compositor input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--texto); font: inherit; padding: 8px 4px; }
+  .compositor input::placeholder { color: var(--fraco); }
+  .enviar { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; color: #fff; background: var(--destaque); box-shadow: 0 4px 14px -4px var(--destaque); }
+
+  /* --- E: membros. Fixos = coluna SEM caixa (como a lateral). Senão = popup que abre pelo botão. --- */
+  .membros { width: 220px; flex: none; overflow-y: auto; padding: 6px 2px; }
+  .membros-popup { position: absolute; top: 52px; right: 10px; width: 240px; max-height: 70%; overflow-y: auto; }
+  .titulo-membros { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--fraco); }
+  .membro { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; }
+  .membro:hover { background: var(--hover); }
+  .membro .st { font-size: 11px; color: var(--fraco); }
+  .off { opacity: .45; }
+
+  /* ===== painel de ajustes do demo ===== */
+  .ajustes { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-radius: 99px;
+    background: color-mix(in oklab, var(--f2) 92%, transparent); border: 1px solid var(--borda); box-shadow: 0 12px 30px -10px rgb(0 0 0 / .5); backdrop-filter: blur(20px); font-size: 12.5px; white-space: nowrap; }
+  .ajustes .espacos { display: flex; gap: 6px; }
+  .esp { width: 20px; height: 20px; border-radius: 50%; background: conic-gradient(var(--a1), var(--a2), var(--a3), var(--a4), var(--a1)); border: 2px solid transparent; }
+  .esp.ativo { border-color: var(--texto); }
+  .op { display: flex; align-items: center; gap: 6px; color: var(--fraco); }
+  .op.on { color: var(--texto); }
+  .chave { width: 30px; height: 18px; border-radius: 99px; background: var(--f4); position: relative; border: 1px solid var(--borda); }
+  .chave::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: .2s; }
+  .op.on .chave { background: var(--destaque); }
+  .op.on .chave::after { left: 14px; }
+  .sep-v { width: 1px; height: 18px; background: var(--borda); }
+
+  @media (max-width: 1100px) { .membros { display: none; } }
+  @media (max-width: 760px) { .lateral { display: none; } .ajustes { flex-wrap: wrap; border-radius: 16px; white-space: normal; width: calc(100% - 20px); } }
+</style>
+</head>
+<body>
+  <div class="aurora"><div class="mancha m1"></div><div class="mancha m2"></div><div class="mancha m3"></div><div class="mancha m4"></div></div>
+  <div class="janela"></div>
+
+  <div class="app">
+    <!-- ===== Barra lateral (sem caixa) ===== -->
+    <aside class="lateral">
+      <div class="topo">
+        <!-- C1: seletor de grupo -->
+        <button class="seletor" id="seletor" aria-expanded="false">
+          <span class="emoji-grupo" id="sel-emoji">🎲</span>
+          <span class="nome" id="sel-nome">Galera do RPG</span>
+          <i data-lucide="chevron-down" class="chev"></i>
+        </button>
+        <button class="icone-btn" title="Copiar convite"><i data-lucide="user-plus"></i></button>
+        <button class="icone-btn" title="Silenciar grupo"><i data-lucide="bell"></i></button>
+        <div class="popup grupos-popup escondido" id="grupos-popup"></div>
+      </div>
+
+      <!-- C2: grade de grupos -->
+      <div class="grade escondido" id="grade"></div>
+
+      <div class="rolagem">
+        <button class="secao" aria-expanded="true" data-alvo="l-texto"><span class="emoji">💬</span> Texto <i data-lucide="chevron-down" class="chev"></i></button>
+        <div class="lista" id="l-texto"></div>
+
+        <button class="secao" aria-expanded="true" data-alvo="l-voz"><span class="emoji">🔊</span> Voz <i data-lucide="chevron-down" class="chev"></i></button>
+        <div class="lista" id="l-voz"></div>
+      </div>
+
+      <div class="rodape">
+        <div class="bloco-sutil">
+          <div class="voz-topo">
+            <b><span class="pulso"></span> Voz conectada</b>
+          </div>
+          <div class="voz-sub">Taverna · Galera do RPG</div>
+          <div class="voz-botoes">
+            <button title="Câmera"><i data-lucide="video"></i></button>
+            <button title="Tela"><i data-lucide="monitor-up"></i></button>
+            <button title="Efeitos sonoros"><i data-lucide="music"></i></button>
+            <button class="sair" title="Desconectar"><i data-lucide="phone-off"></i></button>
+          </div>
+        </div>
+        <div class="bloco-sutil eu">
+          <div class="av on" style="background:linear-gradient(135deg,var(--a1),var(--a3))">K</div>
+          <div><div class="nome">Kalmon</div><div class="st">Disponível · 4 pares</div></div>
+          <div class="acoes">
+            <button class="icone-btn" title="Microfone"><i data-lucide="mic"></i></button>
+            <button class="icone-btn" title="Fone"><i data-lucide="headphones"></i></button>
+            <button class="icone-btn" title="Configurações"><i data-lucide="settings"></i></button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ===== Chat: o cartão principal ===== -->
+    <main class="chat">
+      <header class="cab">
+        <button class="icone-btn" title="Esconder barra lateral" id="b-lateral"><i data-lucide="panel-left"></i></button>
+        <div class="endereco">
+          <i data-lucide="hash" style="color:var(--fraco)"></i>
+          <b id="nome-canal">geral</b>
+          <span class="desc" id="grupo-canal">Galera do RPG</span>
+          <span class="p2p"><i></i> P2P · 4 pares</span>
+        </div>
+        <button class="icone-btn" title="Fixadas"><i data-lucide="pin"></i></button>
+        <button class="icone-btn" title="Buscar"><i data-lucide="search"></i></button>
+        <button class="icone-btn" title="Membros" id="b-membros"><i data-lucide="users"></i></button>
+      </header>
+
+      <section class="mensagens" id="mensagens"></section>
+
+      <form class="compositor" id="form">
+        <button type="button" class="icone-btn" title="Anexar"><i data-lucide="circle-plus"></i></button>
+        <input id="entrada" placeholder="Fala aí em #geral" autocomplete="off">
+        <button type="button" class="icone-btn" title="Emoji"><i data-lucide="smile"></i></button>
+        <button class="enviar" title="Enviar"><i data-lucide="send-horizontal"></i></button>
+      </form>
+
+      <div class="popup membros-popup escondido" id="membros-popup"></div>
+    </main>
+
+    <!-- ===== Membros fixos (sem caixa) ===== -->
+    <aside class="membros" id="membros"></aside>
+  </div>
+
+  <!-- ===== Ajustes do demo ===== -->
+  <div class="ajustes">
+    <div class="espacos" id="espacos"></div>
+    <div class="sep-v"></div>
+    <button class="op" data-chave="claro"><span class="chave"></span> Claro</button>
+    <button class="op on" data-chave="leve"><span class="chave"></span> Leve</button>
+    <div class="sep-v"></div>
+    <button class="op" data-chave="grade"><span class="chave"></span> Grupos em grade</button>
+    <button class="op on" data-chave="membros"><span class="chave"></span> Membros fixos</button>
+  </div>
+
+<script>
+  const $ = (s) => document.querySelector(s);
+  const html = document.documentElement;
+
+  const GRUPOS = [
+    { id: 'rpg', emoji: '🎲', nome: 'Galera do RPG', nao: 0,
+      texto: [['geral', 0], ['sessão-de-sábado', 3], ['fichas', 0], ['memes', 0]],
+      voz: [['Taverna', [['B', 'Bia', '#ff6ad5,#ffb86b', true], ['R', 'Rafa', '#36d1dc,#5b86e5', false]]], ['Mesa do mestre', []]] },
+    { id: 'familia', emoji: '🏡', nome: 'Família', nao: 5, texto: [['geral', 5], ['fotos', 0], ['receitas', 0]], voz: [['Sala', []]] },
+    { id: 'trampo', emoji: '💼', nome: 'Trampo', nao: 0, texto: [['geral', 0], ['deploys', 0], ['random', 0]], voz: [['Daily', [['M', 'Mari', '#7cf29a,#36d1dc', false]]]] },
+    { id: 'futebol', emoji: '⚽', nome: 'Futebol de quinta', nao: 2, texto: [['geral', 2], ['times', 0]], voz: [['Vestiário', []]] },
+    { id: 'viagem', emoji: '🚙', nome: 'Viagem Floripa', nao: 0, texto: [['roteiro', 0], ['gastos', 0]], voz: [] },
+  ];
+  let grupo = GRUPOS[0];
+  let canal = 'geral';
+
+  const MSGS = [
+    ['Bia', '#ff6ad5,#ffb86b', '19:02', ['Gente, sábado confirmado? 🎲 Vou levar os dados novos', 'E alguém viu a ficha do Thorin? Sumiu da pasta'], { reacoes: [['🔥', 3, true], ['🎲', 2]] }],
+    ['Rafa', '#36d1dc,#5b86e5', '19:05', ['Confirmadíssimo. <span class="mencao">@Kalmon</span> manda o mapa da masmorra aqui?']],
+    ['eu', '', '19:07', ['Tá na mão! Foi direto pro aparelho de vocês, nada passou por servidor 😎'], { anexo: true }],
+    ['Lu', '#7cf29a,#36d1dc', '19:10', ['Que mapa lindo 😍 entra na Taverna que tô testando os efeitos de voz'], { reacoes: [['😍', 4]] }],
+  ];
+
+  const av = (letra, cores, cls = '') => `<div class="av ${cls}" style="background:linear-gradient(135deg,${cores})">${letra}</div>`;
+
+  function desenharGrupos() {
+    $('#sel-emoji').textContent = grupo.emoji;
+    $('#sel-nome').textContent = grupo.nome;
+    $('#grupo-canal').textContent = grupo.nome;
+    const pop = $('#grupos-popup');
+    pop.innerHTML = '<div class="popup-titulo">Seus grupos</div>' +
+      GRUPOS.map((g) => `<button class="popup-item" data-g="${g.id}"><span class="emoji-grupo mini">${g.emoji}</span>${g.nome}
+        ${g.id === grupo.id ? '<i data-lucide="check" class="badge" style="background:none;color:var(--texto)"></i>' : g.nao ? `<span class="badge">${g.nao}</span>` : ''}</button>`).join('') +
+      '<div class="popup-sep"></div>' +
+      '<button class="popup-item"><i data-lucide="plus"></i> Criar grupo</button><button class="popup-item"><i data-lucide="link"></i> Entrar com convite</button>';
+    $('#grade').innerHTML = GRUPOS.map((g) => `<button class="bloco ${g.id === grupo.id ? 'ativo' : ''}" data-g="${g.id}" title="${g.nome}">${g.emoji}${g.nao ? `<span class="badge">${g.nao}</span>` : ''}</button>`).join('') +
+      '<button class="bloco" title="Criar grupo ou entrar com convite"><i data-lucide="plus"></i></button>';
+    document.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => trocarGrupo(b.dataset.g)));
+  }
+
+  function desenharCanais() {
+    $('#l-texto').innerHTML = grupo.texto.map(([n, nao]) =>
+      `<button class="item ${n === canal ? 'ativo' : nao ? 'nao-lido' : ''}" data-c="${n}"><i data-lucide="hash"></i>${n}${nao && n !== canal ? `<span class="badge">${nao}</span>` : ''}</button>`).join('');
+    $('#l-voz').innerHTML = grupo.voz.map(([n, ps]) =>
+      `<button class="item"><i data-lucide="volume-2"></i>${n}</button>` +
+      (ps.length ? `<div class="pessoas">${ps.map(([l, nome, c, fala]) => `<div class="pessoa ${fala ? 'falando' : ''}">${av(l, c, 'p')} ${nome}</div>`).join('')}</div>` : '')).join('') || '<div class="pessoa" style="padding-left:10px">Nenhum canal de voz</div>';
+    document.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => {
+      canal = b.dataset.c;
+      const t = grupo.texto.find((x) => x[0] === canal); if (t) t[1] = 0;
+      $('#nome-canal').textContent = canal;
+      $('#entrada').placeholder = 'Fala aí em #' + canal;
+      desenharCanais();
+    }));
+    lucide.createIcons();
+  }
+
+  function desenharMensagens() {
+    $('#mensagens').innerHTML = '<div class="dia"><span>Hoje</span></div>' + MSGS.map(([autor, cores, hora, baloes, extra = {}]) => {
+      const minha = autor === 'eu';
+      return baloes.map((txt, i) => `
+        <div class="msg ${minha ? 'minha' : ''} ${i ? 'grudada' : ''}">
+          ${minha ? '' : i ? '<div class="espaco"></div>' : av(autor[0], cores)}
+          <div class="corpo">
+            ${i ? '' : `<div class="topo-msg">${minha ? '' : `<span class="autor">${autor}</span>`}<span class="hora">${hora}</span></div>`}
+            <div class="balao">${txt}</div>
+            ${i === baloes.length - 1 && extra.anexo ? '<div class="anexo"><div class="ico"><i data-lucide="map"></i></div><div><b>masmorra-nivel-3.png</b><small>2,4 MB · recebido por 3 de 4</small></div></div>' : ''}
+            ${i === baloes.length - 1 && extra.reacoes ? `<div class="reacoes">${extra.reacoes.map(([e, n, m]) => `<button class="reacao ${m ? 'minha' : ''}">${e} ${n}</button>`).join('')}</div>` : ''}
+          </div>
+        </div>`).join('');
+    }).join('');
+    const l = $('#mensagens'); l.scrollTop = l.scrollHeight;
+  }
+
+  const MEMBROS = [['K', 'Kalmon', 'var(--a1),var(--a3)', 'dono'], ['B', 'Bia', '#ff6ad5,#ffb86b', 'na Taverna'], ['R', 'Rafa', '#36d1dc,#5b86e5', 'na Taverna'], ['L', 'Lu', '#7cf29a,#36d1dc', 'testando sons 🎵']];
+  const membrosHtml = '<div class="titulo-membros">Online — 4</div>' +
+    MEMBROS.map(([l, n, c, s]) => `<div class="membro">${av(l, c, 'on')}<div><div>${n}</div><div class="st">${s}</div></div></div>`).join('') +
+    '<div class="titulo-membros">Offline — 2</div>' +
+    [['T', 'Téo'], ['M', 'Mari']].map(([l, n]) => `<div class="membro off">${av(l, '#6b6880,#6b6880')}<div>${n}</div></div>`).join('');
+  $('#membros').innerHTML = membrosHtml;
+  $('#membros-popup').innerHTML = membrosHtml;
+
+  function trocarGrupo(id) {
+    grupo = GRUPOS.find((g) => g.id === id);
+    grupo.nao = 0;
+    canal = grupo.texto[0][0];
+    $('#nome-canal').textContent = canal;
+    $('#entrada').placeholder = 'Fala aí em #' + canal;
+    fecharPopup();
+    desenharGrupos(); desenharCanais();
+  }
+
+  // seletor de grupo (C1)
+  const pop = $('#grupos-popup');
+  function fecharPopup() { pop.classList.add('escondido'); $('#seletor').setAttribute('aria-expanded', 'false'); }
+  $('#seletor').onclick = (e) => { e.stopPropagation(); const abre = pop.classList.contains('escondido'); pop.classList.toggle('escondido', !abre); $('#seletor').setAttribute('aria-expanded', abre); };
+  document.addEventListener('click', (e) => {
+    if (!pop.contains(e.target)) fecharPopup();
+    if (!$('#membros-popup').contains(e.target) && !$('#b-membros').contains(e.target)) $('#membros-popup').classList.add('escondido');
+  });
+
+  // seções recolhíveis (D)
+  document.querySelectorAll('.secao').forEach((s) => (s.onclick = () => {
+    const aberta = s.getAttribute('aria-expanded') === 'true';
+    s.setAttribute('aria-expanded', !aberta);
+    $('#' + s.dataset.alvo).classList.toggle('fechada', aberta);
+  }));
+
+  // esconder barra lateral (como o botão do Arc)
+  $('#b-lateral').onclick = () => { const l = $('.lateral'); l.classList.toggle('escondido'); $('#b-lateral').classList.toggle('on', l.classList.contains('escondido')); };
+
+  // membros: fixos ou popup (E)
+  let membrosFixos = true;
+  $('#b-membros').onclick = () => {
+    if (membrosFixos && innerWidth > 1100) { $('#membros').classList.toggle('escondido'); return; }
+    $('#membros-popup').classList.toggle('escondido');
+  };
+
+  // enviar
+  $('#form').onsubmit = (e) => {
+    e.preventDefault();
+    const t = $('#entrada').value.trim(); if (!t) return;
+    const div = document.createElement('div');
+    div.className = 'msg minha';
+    div.innerHTML = `<div class="corpo"><div class="topo-msg"><span class="hora">${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div><div class="balao"></div></div>`;
+    div.querySelector('.balao').textContent = t;
+    $('#mensagens').appendChild(div); $('#entrada').value = '';
+    $('#mensagens').scrollTop = $('#mensagens').scrollHeight;
+  };
+
+  // ajustes
+  ['oceano', 'aurora', 'brasil', 'por-do-sol', 'neon'].forEach((id, i) => {
+    const b = document.createElement('button');
+    b.className = 'esp' + (i ? '' : ' ativo'); b.dataset.espaco = id; b.title = id;
+    b.onclick = () => { html.dataset.espaco = id; document.querySelectorAll('.esp').forEach((x) => x.classList.toggle('ativo', x === b)); };
+    $('#espacos').appendChild(b);
+  });
+  document.querySelectorAll('.op').forEach((o) => (o.onclick = () => {
+    const on = o.classList.toggle('on');
+    const k = o.dataset.chave;
+    if (k === 'claro') html.dataset.modo = on ? 'claro' : 'escuro';
+    if (k === 'leve') html.dataset.leve = on ? 'sim' : 'nao';
+    // Como no Arc: o nome do grupo continua no topo ("Personal ▾") e a grade aparece logo abaixo.
+    if (k === 'grade') { $('#grade').classList.toggle('escondido', !on); fecharPopup(); }
+    if (k === 'membros') { membrosFixos = on; $('#membros').classList.toggle('escondido', !on); $('#membros-popup').classList.add('escondido'); }
+  }));
+
+  desenharGrupos(); desenharCanais(); desenharMensagens(); lucide.createIcons();
+</script>
+</body>
+</html>

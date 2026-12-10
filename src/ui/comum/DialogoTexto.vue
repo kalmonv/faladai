@@ -30,8 +30,8 @@ function aoEsc() {
 </script>
 
 <template>
-  <div v-if="dialogo" class="fixed inset-0 z-40 grid place-items-center bg-black/65" @keydown.esc.stop="aoEsc">
-    <form class="flex w-[min(440px,92vw)] flex-col gap-4 rounded-lg bg-fundo-2 p-6 shadow-2xl" @submit.prevent="enviar">
+  <div v-if="dialogo" class="dialogo-fundo fixed inset-0 z-40 grid place-items-center" @keydown.esc.stop="aoEsc">
+    <form class="dialogo flex w-[min(440px,92vw)] flex-col gap-4 p-6" @submit.prevent="enviar">
       <h2 class="text-xl font-semibold">{{ dialogo.titulo }}</h2>
       <input ref="campo" v-model="texto" class="campo py-2.5" :placeholder="dialogo.dica" maxlength="4000" />
       <div class="flex justify-end gap-2">

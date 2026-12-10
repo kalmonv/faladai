@@ -48,25 +48,33 @@ onMounted(() => campo.value?.focus());
 </script>
 
 <template>
-  <div class="min-h-full overflow-y-auto bg-[radial-gradient(circle_at_20%_10%,#5865f233,transparent_45%),var(--color-fundo-0)]">
+  <div class="min-h-full overflow-y-auto">
     <div class="mx-auto grid max-w-5xl items-center gap-10 px-6 py-12 md:grid-cols-[1fr_380px] md:py-20">
       <div class="flex flex-col gap-5">
         <header class="flex items-center gap-3 text-2xl font-bold">
           <img :src="`${base}icon.svg`" alt="" width="48" height="48" />
           <span>faladai</span>
+          <span class="ml-1 flex items-center gap-1.5 rounded-full border border-borda bg-fundo-1 px-2.5 py-1 text-xs font-medium text-texto-fraco">
+            <span class="size-1.5 rounded-full bg-sucesso shadow-[0_0_6px_var(--color-sucesso)]"></span> P2P · sem servidor
+          </span>
         </header>
-        <h1 class="text-3xl leading-tight font-extrabold text-white md:text-4xl">
-          Converse com seus grupos, sem conta e sem servidor guardando suas conversas.
+        <h1 class="text-3xl leading-tight font-extrabold text-texto md:text-4xl">
+          Converse com seus grupos,
+          <span class="bg-linear-to-r from-[var(--a1)] via-[var(--a2)] to-[var(--a3)] bg-clip-text text-transparent">sem conta e sem servidor</span>
+          guardando suas conversas.
         </h1>
         <p class="text-base text-texto-fraco">
           Grupos com canais de texto e de voz que funcionam direto entre os aparelhos de quem participa. Nada para cadastrar: escolha um
           apelido e comece.
         </p>
         <ul class="grid gap-3 sm:grid-cols-2">
-          <li v-for="[icone, titulo, texto] in RECURSOS" :key="titulo" class="flex gap-3 rounded-lg bg-fundo-1 p-3.5">
-            <span class="flex-none text-2xl text-destaque-claro" :class="icone"></span>
+          <li v-for="[icone, titulo, texto] in RECURSOS" :key="titulo" class="vidro flex gap-3 rounded-2xl p-3.5">
+            <!-- ícone num quadrado em degradê com as cores do espaço -->
+            <span class="grid size-10 flex-none place-items-center rounded-xl bg-linear-to-br from-[var(--a3)] to-[var(--a1)] text-xl text-white shadow-[0_6px_16px_-8px_var(--a1)]">
+              <span :class="icone"></span>
+            </span>
             <div>
-              <strong class="text-sm text-white">{{ titulo }}</strong>
+              <strong class="text-sm text-texto">{{ titulo }}</strong>
               <p class="mt-0.5 text-[13px] text-texto-fraco">{{ texto }}</p>
             </div>
           </li>
@@ -78,13 +86,13 @@ onMounted(() => campo.value?.focus());
         <button v-if="instalavel" type="button" class="btn btn-sec btn-md self-start" @click="instalar"><span class="icon-[lucide--download]"></span> Instalar app</button>
       </div>
 
-      <section class="flex flex-col gap-4 rounded-xl bg-fundo-2 p-6 shadow-2xl">
+      <section class="dialogo flex flex-col gap-4 p-6">
         <template v-if="tela === 'iniciar'">
-          <div v-if="convite" class="rounded bg-destaque/15 px-3 py-2.5 text-sm text-destaque-claro">
+          <div v-if="convite" class="rounded-xl border border-destaque/30 bg-destaque/15 px-3 py-2.5 text-sm text-destaque-claro">
             <span class="icon-[lucide--mail] mr-1"></span> Você foi convidado para um grupo. Escolha um apelido para entrar.
           </div>
           <form class="flex flex-col gap-3" @submit.prevent="iniciar">
-            <label for="apelido-inicio" class="text-lg font-semibold text-white">Como quer ser chamado?</label>
+            <label for="apelido-inicio" class="text-lg font-semibold text-texto">Como quer ser chamado?</label>
             <input
               id="apelido-inicio"
               ref="campo"
@@ -106,7 +114,7 @@ onMounted(() => campo.value?.focus());
 
         <template v-else>
           <button type="button" class="self-start text-sm text-link hover:underline" @click="voltar"><span class="icon-[lucide--arrow-left]"></span> Voltar</button>
-          <h2 class="text-lg font-semibold text-white">Restaurar backup</h2>
+          <h2 class="text-lg font-semibold text-texto">Restaurar backup</h2>
           <p class="ajuda">
             Abra o arquivo .faladai (backup completo) ou o código da identidade, gerados em Configurações → Backup no seu outro aparelho.
           </p>

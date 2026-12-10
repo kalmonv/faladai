@@ -4,6 +4,7 @@
 // - Marca como lido o que está na tela (só com a janela visível e com foco, e rolada até o fim).
 // - Ao abrir o canal, mostra a linha "NOVAS" antes da primeira mensagem não lida.
 // - Rola até `alvoMensagem` (busca, fixadas, citações) e a faz piscar.
+// - Cada Mensagem é um balão: dos outros à esquerda, as minhas à direita.
 // - Canais grandes: desenha só as últimas JANELA mensagens e carrega mais ao chegar perto do topo
 //   (mantendo a posição).
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
@@ -143,7 +144,7 @@ onMounted(() => nextTick(irAoAlvo));
 </script>
 
 <template>
-  <div ref="lista" class="flex-1 overflow-y-auto py-4" @scroll.passive="aoRolar">
+  <div ref="lista" class="flex-1 overflow-y-auto pt-2 pb-4 [scrollbar-color:var(--color-linha)_transparent] [scrollbar-width:thin]" @scroll.passive="aoRolar">
     <div v-if="temMais" class="py-3 text-center">
       <button type="button" class="btn btn-sec btn-xs" @click="carregarMais()">Carregar mensagens anteriores ({{ inicio }})</button>
     </div>

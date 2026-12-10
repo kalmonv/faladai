@@ -63,7 +63,7 @@ function tecla(ev, parte) {
   <div class="flex flex-col gap-1">
     <div
       ref="faixa"
-      class="relative h-20 cursor-pointer touch-none overflow-hidden rounded bg-fundo-1 select-none"
+      class="relative h-20 cursor-pointer touch-none overflow-hidden rounded-xl border border-borda bg-fundo-0 select-none"
       @pointerdown="comecar($event, 'fora')"
       @pointermove="mover"
       @pointerup="soltar"
@@ -73,17 +73,17 @@ function tecla(ev, parte) {
         <div v-for="(p, i) in picos" :key="i" class="flex-1 rounded-sm bg-texto-fraco" :style="{ height: `${Math.max(3, p * 100)}%` }" />
       </div>
       <!-- Fora do trecho fica escurecido. -->
-      <div class="pointer-events-none absolute inset-y-0 left-0 bg-black/60" :style="{ width: pct(modelValue.inicio) }" />
-      <div class="pointer-events-none absolute inset-y-0 right-0 bg-black/60" :style="{ left: pct(modelValue.fim) }" />
+      <div class="pointer-events-none absolute inset-y-0 left-0 bg-[color-mix(in_oklab,var(--f0)_72%,transparent)]" :style="{ width: pct(modelValue.inicio) }" />
+      <div class="pointer-events-none absolute inset-y-0 right-0 bg-[color-mix(in_oklab,var(--f0)_72%,transparent)]" :style="{ left: pct(modelValue.fim) }" />
       <div
-        class="absolute inset-y-0 cursor-grab border-y-2 border-destaque active:cursor-grabbing"
+        class="absolute inset-y-0 cursor-grab border-y-2 border-destaque bg-destaque/10 active:cursor-grabbing"
         :style="{ left: pct(modelValue.inicio), width: pct(modelValue.fim - modelValue.inicio) }"
         title="Arraste para mover o trecho"
         @pointerdown.stop="comecar($event, 'mover')"
       />
       <div
         v-if="cursor != null"
-        class="pointer-events-none absolute inset-y-0 w-0.5 bg-white"
+        class="pointer-events-none absolute inset-y-0 w-0.5 bg-texto"
         :style="{ left: pct(cursor) }"
       />
       <div
@@ -95,7 +95,7 @@ function tecla(ev, parte) {
         :aria-valuemin="0"
         :aria-valuemax="Number(duracao.toFixed(1))"
         :aria-valuenow="Number(modelValue[parte].toFixed(1))"
-        class="absolute inset-y-0 -ml-1.5 w-3 cursor-ew-resize rounded bg-destaque outline-none focus-visible:ring-2 focus-visible:ring-white"
+        class="absolute inset-y-0 -ml-1.5 w-3 cursor-ew-resize rounded-md bg-destaque shadow-[0_0_10px_-2px_var(--destaque)] outline-none focus-visible:ring-2 focus-visible:ring-texto"
         :style="{ left: pct(modelValue[parte]) }"
         @pointerdown.stop="comecar($event, parte)"
         @keydown="tecla($event, parte)"

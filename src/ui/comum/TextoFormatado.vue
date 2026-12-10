@@ -49,9 +49,9 @@ export default {
           case 'spoiler':
             return h(Spoiler, { filhos: n.filhos, desenhar });
           case 'codigo':
-            return h('code', { class: 'rounded bg-fundo-0 px-1 py-px font-mono text-[0.85em]' }, n.v);
+            return h('code', { class: 'rounded-md bg-fundo-0 px-1 py-px font-mono text-[0.85em]' }, n.v);
           case 'bloco':
-            return h('pre', { class: 'my-1 overflow-x-auto rounded border border-fundo-0 bg-fundo-1 p-2 font-mono text-[13px] whitespace-pre' }, n.v);
+            return h('pre', { class: 'my-1 overflow-x-auto rounded-lg border border-borda bg-fundo-0 p-2 font-mono text-[13px] whitespace-pre' }, n.v);
           case 'link':
             // rel=noopener: a página aberta não controla a nossa; nofollow/noreferrer: não vaza de onde veio.
             return h('a', { href: n.url, target: '_blank', rel: 'noopener noreferrer nofollow', class: 'text-link hover:underline break-all' }, n.url);
@@ -59,7 +59,10 @@ export default {
             return h(
               'span',
               {
-                class: n.pub === props.eu ? 'rounded bg-alerta/25 px-0.5 font-medium text-alerta' : 'rounded bg-destaque/25 px-0.5 font-medium text-destaque-claro',
+                class:
+                  n.pub === props.eu
+                    ? 'rounded-md bg-alerta/25 px-1 font-semibold text-alerta'
+                    : 'rounded-md bg-destaque/25 px-1 font-semibold text-destaque-claro',
                 title: n.pub,
               },
               `@${props.nomeDe(n.pub)}`,

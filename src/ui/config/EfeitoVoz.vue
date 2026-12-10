@@ -48,8 +48,8 @@ onBeforeUnmount(() => {
         :aria-checked="e.id === info.escolhido"
         :disabled="!e.suportado"
         :title="e.suportado ? e.descricao : 'Este navegador não suporta este efeito'"
-        class="flex items-start gap-2 rounded border px-2 py-1.5 text-left text-sm disabled:opacity-40"
-        :class="e.id === info.escolhido ? 'border-destaque bg-destaque/15' : 'border-fundo-3 hover:bg-fundo-3'"
+        class="flex items-start gap-2 rounded-xl border px-2.5 py-2 text-left text-sm transition-colors disabled:opacity-40"
+        :class="e.id === info.escolhido ? 'border-destaque bg-destaque/15 shadow-[0_0_14px_-6px_var(--destaque)]' : 'border-borda bg-fundo-0 hover:bg-hover-msg'"
         @click="agir(() => v.definirEfeito(e.id))"
       >
         <span :class="e.icone" class="mt-0.5 flex-none"></span>

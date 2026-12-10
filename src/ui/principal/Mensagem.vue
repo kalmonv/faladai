@@ -75,70 +75,84 @@ const apagar = () => {
 </script>
 
 <template>
-  <div v-if="novas" class="mx-3 mt-3 flex items-center gap-2 md:mx-4" role="separator">
-    <span class="h-px flex-1 bg-perigo" />
-    <span class="rounded bg-perigo px-1.5 text-[11px] font-bold text-white">NOVAS</span>
+  <div v-if="novas" class="mx-3 mt-4 flex items-center gap-2 md:mx-4" role="separator">
+    <span class="h-px flex-1 bg-perigo/60" />
+    <span class="rounded-full bg-perigo px-2 py-px text-[10px] font-bold tracking-wider text-white">NOVAS</span>
+    <span class="h-px flex-1 bg-perigo/60" />
   </div>
+  <!-- Balões: os dos outros à esquerda (com avatar), os meus à direita (na cor de destaque, sem avatar).
+       Agrupada = mesma pessoa em seguida: sem avatar/nome, balão colado ao anterior. -->
   <div
     :data-id="m.id"
-    class="group relative py-1 pr-3 md:pr-4"
-    :class="[
-      agrupada ? 'pl-[64px] md:pl-[72px]' : 'mt-3 pl-3 md:pl-4',
-      mencionaMe
-        ? 'bg-mencao shadow-[inset_2px_0_0_var(--color-alerta)] hover:bg-mencao-hover'
-        : acoesAbertas
-          ? 'bg-hover-msg'
-          : 'hover:bg-hover-msg',
-      piscar && 'animate-piscar',
-    ]"
+    class="group relative px-3 md:px-4"
+    :class="[agrupada ? 'pt-0.5' : 'pt-3', acoesAbertas && 'bg-hover-msg', piscar && 'animate-piscar']"
     @click="aoTocar"
   >
-    <!-- citação da mensagem respondida -->
-    <div
-      v-if="citada"
-      class="mb-1 ml-[18px] flex min-w-0 cursor-pointer items-center gap-1.5 pl-9 text-[13px] text-texto-fraco hover:text-texto"
-      title="Ir para a mensagem"
-      data-sem-acoes
-      @click="irParaMensagem(g.id, m.canal, citada.id)"
-    >
-      <span class="-mr-1 h-2.5 w-8 flex-none self-end rounded-tl-md border-t-2 border-l-2 border-linha" />
-      <Avatar :pub="citada.autor" :nome="nome(citada.autor)" :grupo="g.id" tamanho="size-4 text-[8px]" />
-      <strong class="flex-none font-semibold text-texto">{{ nome(citada.autor) }}</strong>
-      <span class="reticencias" :class="citada.apagado && 'italic'">{{ resumoCitada }}</span>
-    </div>
+    <div class="flex gap-2.5" :class="minha && 'flex-row-reverse'">
+      <template v-if="!minha">
+        <Avatar v-if="!agrupada" :pub="m.autor" :nome="nome(m.autor)" :grupo="g.id" tamanho="size-9 text-sm" />
+        <div v-else class="w-9 flex-none" />
+      </template>
 
-    <div class="flex gap-3 md:gap-4">
-      <Avatar v-if="!agrupada" :pub="m.autor" :nome="nome(m.autor)" :grupo="g.id" />
-      <div class="min-w-0 flex-1">
-        <div v-if="!agrupada" class="flex items-baseline gap-2">
-          <strong class="font-semibold">{{ nome(m.autor) }}</strong>
-          <span class="text-xs text-texto-fraco">{{ hora(m.hlc) }}</span>
-          <span v-if="m.fixada" class="icon-[lucide--pin] text-xs" title="Mensagem fixada"></span>
+      <div class="flex max-w-[min(85%,640px)] min-w-0 flex-col gap-1 md:max-w-[min(75%,640px)]" :class="minha ? 'items-end' : 'items-start'">
+        <div v-if="!agrupada" class="flex items-baseline gap-2 px-1">
+          <strong v-if="!minha" class="text-sm font-semibold">{{ nome(m.autor) }}</strong>
+          <span class="text-[11px] text-texto-fraco">{{ hora(m.hlc) }}</span>
+          <span v-if="m.fixada" class="icon-[lucide--pin] text-xs text-texto-fraco" title="Mensagem fixada"></span>
         </div>
-        <div v-if="m.apagado" class="text-texto-fraco italic">mensagem apagada</div>
-        <div v-else-if="m.texto" class="break-words whitespace-pre-wrap">
+
+        <!-- citação da mensagem respondida -->
+        <button
+          v-if="citada"
+          type="button"
+          class="flex max-w-full min-w-0 items-center gap-1.5 rounded-xl border border-borda bg-fundo-0 px-2.5 py-1 text-[13px] text-texto-fraco hover:text-texto"
+          title="Ir para a mensagem"
+          data-sem-acoes
+          @click="irParaMensagem(g.id, m.canal, citada.id)"
+        >
+          <span class="icon-[lucide--corner-up-left] flex-none"></span>
+          <Avatar :pub="citada.autor" :nome="nome(citada.autor)" :grupo="g.id" tamanho="size-4 text-[8px]" sem-anel />
+          <strong class="flex-none font-semibold text-texto">{{ nome(citada.autor) }}</strong>
+          <span class="reticencias" :class="citada.apagado && 'italic'">{{ resumoCitada }}</span>
+        </button>
+
+        <div v-if="m.apagado" class="rounded-2xl border border-dashed border-linha px-3.5 py-2 text-sm text-texto-fraco italic">mensagem apagada</div>
+        <div
+          v-else-if="m.texto"
+          class="max-w-full rounded-2xl px-3.5 py-2 break-words whitespace-pre-wrap"
+          :class="[
+            minha
+              ? 'balao-meu bg-linear-to-br from-[var(--destaque)] to-[color-mix(in_oklab,var(--destaque)_70%,var(--a2))] text-white shadow-[0_6px_18px_-8px_var(--destaque)]'
+              : mencionaMe
+                ? 'vidro-forte border-alerta/50 bg-[color-mix(in_oklab,var(--color-alerta)_14%,var(--f3))]'
+                : 'vidro-forte',
+            !agrupada && !citada && (minha ? 'rounded-tr-md' : 'rounded-tl-md'),
+          ]"
+        >
           <span v-if="agrupada && m.fixada" class="icon-[lucide--pin] mr-1 text-xs" title="Mensagem fixada"></span>
           <TextoFormatado :texto="m.texto" :nome-de="nome" :eu="app.eu" /><span v-if="m.editado" class="text-[11px] text-texto-fraco"> (editado)</span>
         </div>
-        <div v-if="m.anexos.length" class="mt-1 flex flex-col gap-1.5">
+
+        <div v-if="m.anexos.length" class="flex max-w-full flex-col gap-1.5" :class="minha ? 'items-end' : 'items-start'">
           <Anexo v-for="a in m.anexos" :key="a.hash" :a="a" :grupo-id="g.id" />
         </div>
-        <div v-if="reacoes.length" class="mt-1 flex flex-wrap gap-1">
+
+        <div v-if="reacoes.length" class="flex flex-wrap gap-1" :class="minha && 'justify-end'">
           <button
             v-for="r in reacoes"
             :key="r.emoji"
             type="button"
-            class="flex items-center gap-1 rounded-lg border px-1.5 py-0.5"
-            :class="r.minha ? 'border-destaque bg-reacao-minha' : 'border-transparent bg-fundo-1 hover:border-linha'"
+            class="flex items-center gap-1 rounded-full border px-2 py-0.5 transition-colors"
+            :class="r.minha ? 'border-destaque bg-reacao-minha' : 'border-borda bg-fundo-0 hover:border-linha'"
             :title="r.quem"
             @click="reagir(r.emoji)"
           >
             <span>{{ r.emoji }}</span>
-            <span class="text-[13px] font-semibold" :class="r.minha ? 'text-destaque-claro' : 'text-texto-fraco'">{{ r.n }}</span>
+            <span class="text-xs font-semibold" :class="r.minha ? 'text-destaque-claro' : 'text-texto-fraco'">{{ r.n }}</span>
           </button>
           <button
             type="button"
-            class="rounded-lg border border-transparent bg-fundo-1 px-2 py-0.5 text-texto-fraco opacity-0 group-hover:opacity-100 hover:border-linha focus-visible:opacity-100 toque:opacity-100"
+            class="rounded-full border border-borda bg-fundo-0 px-2 py-0.5 text-texto-fraco opacity-0 group-hover:opacity-100 hover:border-linha focus-visible:opacity-100 toque:opacity-100"
             title="Adicionar reação"
             @click="escolherReacao"
           >
@@ -148,24 +162,25 @@ const apagar = () => {
       </div>
     </div>
 
+    <!-- Ações: aparecem no hover (ou ao tocar, no celular), do lado oposto ao balão. -->
     <div
       v-if="!m.apagado"
-      class="absolute -top-4 right-3 z-10 overflow-hidden rounded-md border border-fundo-0 bg-fundo-2 shadow md:right-4"
-      :class="acoesAbertas ? 'flex' : 'hidden group-focus-within:flex group-hover:flex'"
+      class="vidro absolute -top-3 z-10 overflow-hidden rounded-xl bg-fundo-2 p-0.5"
+      :class="[minha ? 'left-3 md:left-4' : 'right-3 md:right-4', acoesAbertas ? 'flex' : 'hidden group-focus-within:flex group-hover:flex']"
     >
-      <button type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Reagir" @click="escolherReacao"><span class="icon-[lucide--smile-plus]"></span></button>
-      <button type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Responder" @click="responderEsta"><span class="icon-[lucide--reply]"></span></button>
-      <button v-if="minha && m.texto" type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Editar" @click="editar"><span class="icon-[lucide--pencil]"></span></button>
+      <button type="button" class="rounded-lg px-2 py-1 hover:bg-hover-msg toque:px-3 toque:py-2" title="Reagir" @click="escolherReacao"><span class="icon-[lucide--smile-plus]"></span></button>
+      <button type="button" class="rounded-lg px-2 py-1 hover:bg-hover-msg toque:px-3 toque:py-2" title="Responder" @click="responderEsta"><span class="icon-[lucide--reply]"></span></button>
+      <button v-if="minha && m.texto" type="button" class="rounded-lg px-2 py-1 hover:bg-hover-msg toque:px-3 toque:py-2" title="Editar" @click="editar"><span class="icon-[lucide--pencil]"></span></button>
       <button
         v-if="souAdmin"
         type="button"
-        class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2"
+        class="rounded-lg px-2 py-1 hover:bg-hover-msg toque:px-3 toque:py-2"
         :title="m.fixada ? 'Desafixar' : 'Fixar'"
         @click="fixar"
       >
         <span class="icon-[lucide--pin]"></span>
       </button>
-      <button v-if="podeApagar" type="button" class="px-2 py-1 hover:bg-fundo-3 toque:px-3 toque:py-2" title="Apagar" @click="apagar"><span class="icon-[lucide--trash-2]"></span></button>
+      <button v-if="podeApagar" type="button" class="rounded-lg px-2 py-1 hover:bg-hover-msg hover:text-perigo toque:px-3 toque:py-2" title="Apagar" @click="apagar"><span class="icon-[lucide--trash-2]"></span></button>
     </div>
   </div>
 </template>

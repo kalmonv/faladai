@@ -71,21 +71,21 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', esc, true);
 });
 
-const item = 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-fundo-3 toque:py-2.5';
+const item = 'popup-item text-sm toque:py-2.5';
 </script>
 
 <template>
   <div
     v-if="menuVoz && info"
     ref="pop"
-    class="fixed z-50 w-64 rounded-lg border border-fundo-0 bg-fundo-0 p-2 shadow-[0_8px_24px_#0008]"
+    class="popup fixed z-50 w-64 p-1.5"
     :class="!posicao && 'invisible'"
     :style="posicao"
     role="menu"
     :aria-label="`Voz de ${info.nome}`"
   >
-    <div class="truncate px-2 pt-1 pb-2 text-sm font-semibold">{{ info.nome }}</div>
-    <label class="block px-2 pb-2">
+    <div class="truncate px-2.5 pt-1 pb-2 text-sm font-semibold">{{ info.nome }}</div>
+    <label class="block px-2.5 pb-2">
       <span class="flex justify-between text-xs text-texto-fraco">
         <span>Volume (só para você)</span><span>{{ volume }}%</span>
       </span>
@@ -107,8 +107,8 @@ const item = 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-
       <span class="flex-1">{{ info.sonsMutados ? 'Voltar a ouvir efeitos' : 'Silenciar efeitos para mim' }}</span>
     </button>
     <template v-if="info.moderar">
-      <div class="mx-2 my-1 border-t border-fundo-3" />
-      <div class="px-2 pt-1 text-[11px] font-bold text-texto-fraco">MODERAÇÃO</div>
+      <div class="popup-sep" />
+      <div class="popup-titulo">Moderação</div>
       <button type="button" role="menuitem" :class="item" @click="silenciar">
         <span :class="info.silenciado ? 'icon-[lucide--mic]' : 'icon-[lucide--ban]'"></span>
         {{ info.silenciado ? 'Permitir falar' : 'Silenciar para todos' }}

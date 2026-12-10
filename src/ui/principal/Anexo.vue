@@ -59,13 +59,28 @@ onMounted(async () => {
 <template>
   <!-- Nunca abrimos o blob numa aba (target=_blank): um SVG/HTML malicioso rodaria com a origem do app.
        "Salvar" usa o atributo download, que só baixa. -->
-  <img v-if="fase === 'pronto' && tipo === 'image'" :src="url" :alt="a.nome" loading="lazy" class="block max-h-[300px] max-w-[min(400px,100%)] rounded-md" />
-  <video v-else-if="fase === 'pronto' && tipo === 'video'" :src="url" controls preload="metadata" class="block max-h-[300px] max-w-[min(400px,100%)] rounded-md" />
-  <div v-else>
-    <div class="flex max-w-[400px] items-center gap-2.5 rounded-lg border border-fundo-0 bg-fundo-1 p-2.5">
-      <span class="icon-[lucide--file] flex-none text-2xl text-texto-fraco"></span>
+  <img
+    v-if="fase === 'pronto' && tipo === 'image'"
+    :src="url"
+    :alt="a.nome"
+    loading="lazy"
+    class="block max-h-[300px] max-w-[min(400px,100%)] rounded-2xl border border-borda"
+  />
+  <video
+    v-else-if="fase === 'pronto' && tipo === 'video'"
+    :src="url"
+    controls
+    preload="metadata"
+    class="block max-h-[300px] max-w-[min(400px,100%)] rounded-2xl border border-borda"
+  />
+  <div v-else class="max-w-full">
+    <div class="vidro-forte flex w-[min(400px,100%)] items-center gap-3 rounded-2xl p-2.5">
+      <!-- ícone em degradê com as cores do espaço -->
+      <span class="grid size-10 flex-none place-items-center rounded-xl bg-linear-to-br from-[var(--a3)] to-[var(--a1)] text-xl text-white">
+        <span :class="tipo === 'image' ? 'icon-[lucide--image]' : tipo === 'video' ? 'icon-[lucide--film]' : tipo === 'audio' ? 'icon-[lucide--music]' : 'icon-[lucide--file]'"></span>
+      </span>
       <div class="min-w-0 flex-1">
-        <div class="truncate text-link">{{ a.nome }}</div>
+        <div class="truncate font-medium">{{ a.nome }}</div>
         <small class="text-texto-fraco">{{ tamanhoLegivel(a.tamanho) }}</small>
       </div>
       <small v-if="fase === 'baixando'" class="text-texto-fraco">{{ progresso }}</small>

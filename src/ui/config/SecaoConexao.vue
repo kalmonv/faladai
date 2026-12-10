@@ -120,7 +120,7 @@ const testeIce = (s) => async () => {
 
   <Diagnostico />
 
-  <div v-if="mudou" class="sticky bottom-4 mt-4 flex flex-wrap items-center gap-2 rounded-lg bg-fundo-0 px-3 py-2.5 shadow-[0_4px_16px_#000a]">
+  <div v-if="mudou" class="popup sticky bottom-4 mt-4 flex flex-wrap items-center gap-2 px-3 py-2.5">
     <span class="w-full text-sm sm:w-auto sm:flex-1">Alterações de conexão não salvas.</span>
     <button type="button" class="btn btn-sec btn-md" @click="descartar">Descartar</button>
     <button type="button" class="btn btn-md" title="Reconecta todos os grupos (e sai do canal de voz, se estiver em um)" @click="salvar">

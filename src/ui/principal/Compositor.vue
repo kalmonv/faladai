@@ -178,22 +178,22 @@ const liberar = () =>
 </script>
 
 <template>
-  <form class="relative flex-none px-2 pb-1 md:px-4 md:pb-2" @submit.prevent="enviar">
+  <form class="relative flex-none px-2 pb-1 md:px-3 md:pb-2" @submit.prevent="enviar">
     <!-- sugestões de menção -->
     <div
       v-if="candidatos.length"
-      class="absolute inset-x-2 bottom-full z-10 mb-1 overflow-hidden rounded-lg border border-fundo-0 bg-fundo-1 py-1 shadow-xl md:inset-x-4"
+      class="popup absolute inset-x-2 bottom-full z-10 mb-1.5 md:inset-x-3"
       role="listbox"
     >
-      <div class="px-3 py-1 text-xs font-bold text-texto-fraco">MEMBROS</div>
+      <div class="popup-titulo">Membros</div>
       <button
         v-for="(c, i) in candidatos"
         :key="c.pub"
         type="button"
         role="option"
         :aria-selected="i === escolhida"
-        class="flex w-full items-center gap-2 px-3 py-1.5 text-left"
-        :class="i === escolhida ? 'bg-fundo-4 text-white' : 'hover:bg-fundo-3'"
+        class="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left"
+        :class="i === escolhida ? 'bg-fundo-4 text-texto' : 'hover:bg-hover-msg'"
         @pointerdown.prevent
         @click="mencionar(c)"
       >
@@ -202,7 +202,7 @@ const liberar = () =>
       </button>
     </div>
 
-    <div v-if="aguardando" class="mb-2 flex items-center gap-3 rounded-lg bg-alerta/10 px-3 py-2 text-[13px] text-alerta">
+    <div v-if="aguardando" class="mb-2 flex items-center gap-3 rounded-xl bg-alerta/10 px-3 py-2 text-[13px] text-alerta">
       <span class="flex-1">Identidade restaurada: para não repetir a numeração das suas mensagens, o envio espera um membro do grupo ficar online.</span>
       <button
         type="button"
@@ -214,13 +214,16 @@ const liberar = () =>
       </button>
     </div>
 
-    <div v-if="respondendo" class="-mb-1 flex items-center justify-between rounded-t-lg bg-fundo-1 px-3 py-2 pb-3 text-sm text-texto-fraco">
-      <span>Respondendo a <strong class="text-texto">{{ respondendo.autor }}</strong></span>
+    <div v-if="respondendo" class="mb-1.5 flex items-center justify-between rounded-xl border border-borda bg-fundo-0 px-3 py-1.5 text-sm text-texto-fraco">
+      <span class="flex items-center gap-1.5">
+        <span class="icon-[lucide--corner-up-left]"></span>
+        <span>Respondendo a <strong class="text-texto">{{ respondendo.autor }}</strong></span>
+      </span>
       <button type="button" class="text-lg hover:text-texto" title="Cancelar resposta (Esc)" @click="responder(null)"><span class="icon-[lucide--x]"></span></button>
     </div>
 
     <div v-if="pendentes.length" class="flex flex-wrap gap-2 pb-2">
-      <div v-for="(f, i) in pendentes" :key="i" class="flex max-w-[260px] items-center gap-2 rounded-md bg-fundo-1 px-2.5 py-1.5 text-[13px]">
+      <div v-for="(f, i) in pendentes" :key="i" class="flex max-w-[260px] items-center gap-2 rounded-xl border border-borda bg-fundo-0 px-2.5 py-1.5 text-[13px]">
         <span class="icon-[lucide--paperclip] flex-none"></span>
         <span class="reticencias">{{ f.name }}</span>
         <small class="flex-none text-texto-fraco">{{ tamanhoLegivel(f.size) }}</small>
@@ -228,22 +231,25 @@ const liberar = () =>
       </div>
     </div>
 
-    <div class="flex items-end rounded-lg bg-fundo-3">
+    <!-- Campo de vidro; ganha um halo na cor de destaque quando está em foco. -->
+    <div
+      class="vidro-forte flex items-end rounded-2xl transition-shadow focus-within:border-[color-mix(in_oklab,var(--destaque)_70%,white)] focus-within:shadow-[0_0_0_4px_color-mix(in_oklab,var(--destaque)_22%,transparent),inset_0_1px_0_var(--brilho)]"
+    >
       <button
         type="button"
-        class="m-2.5 grid size-6 flex-none place-items-center rounded-full bg-texto-fraco text-lg leading-none font-bold text-fundo-3 hover:bg-texto disabled:cursor-default disabled:opacity-30 disabled:hover:bg-texto-fraco"
+        class="m-1.5 grid size-9 flex-none place-items-center rounded-xl text-xl text-texto-fraco transition-colors hover:bg-fundo-4 hover:text-texto disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
         title="Anexar arquivos"
         :disabled="!ativo"
         @click="seletor.click()"
       >
-        <span class="icon-[lucide--plus]"></span>
+        <span class="icon-[lucide--circle-plus]"></span>
       </button>
       <input ref="seletor" type="file" multiple hidden @change="aoEscolher" />
       <textarea
         ref="campo"
         v-model="texto"
         rows="1"
-        class="field-sizing-content max-h-[50vh] min-w-0 flex-1 resize-none bg-transparent py-3 pr-4 outline-none placeholder:text-texto-fraco/70 disabled:cursor-not-allowed"
+        class="field-sizing-content max-h-[50vh] min-w-0 flex-1 resize-none bg-transparent py-3 pr-4 pl-1 outline-none placeholder:text-texto-fraco/80 disabled:cursor-not-allowed"
         :placeholder="dica"
         :disabled="!ativo"
         maxlength="4000"
@@ -256,7 +262,7 @@ const liberar = () =>
       <button
         v-if="tela.toque"
         type="button"
-        class="m-1.5 grid size-9 flex-none place-items-center rounded-full bg-destaque text-white disabled:opacity-30"
+        class="m-1.5 grid size-9 flex-none place-items-center rounded-xl bg-destaque text-white shadow-[0_4px_14px_-4px_var(--destaque)] disabled:opacity-30 disabled:shadow-none"
         title="Enviar"
         :disabled="!ativo || (!texto.trim() && !pendentes.length)"
         @pointerdown.prevent
@@ -266,7 +272,7 @@ const liberar = () =>
       </button>
     </div>
     <!-- Altura fixa: a linha não faz o campo pular quando alguém começa/para de digitar. -->
-    <div class="h-4 truncate px-1 pt-0.5 text-xs text-texto-fraco" aria-live="polite">
+    <div class="h-4 truncate px-2 pt-0.5 text-xs text-texto-fraco" aria-live="polite">
       <template v-if="digitando"><span class="font-semibold">{{ digitando }}</span></template>
     </div>
   </form>

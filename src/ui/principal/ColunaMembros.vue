@@ -101,14 +101,18 @@ async function mudarSons(ev) {
 </script>
 
 <template>
-  <aside class="overflow-y-auto bg-fundo-1 pb-4">
+  <!-- Coluna fixa (lg+): sem caixa, direto sobre o "vidro da janela". Gaveta (abaixo do lg): painel de vidro. -->
+  <aside class="vidro overflow-y-auto rounded-2xl pb-4 lg:w-56 lg:rounded-none lg:border-0 lg:bg-transparent lg:shadow-none lg:backdrop-blur-none">
+
     <template v-if="secoes">
       <template v-for="s in secoes.lista" :key="s.titulo">
-        <div class="px-4 pt-4 pb-1 text-xs font-bold" :class="s.destaque ? 'text-alerta' : 'text-texto-fraco'">{{ s.titulo }}</div>
+        <div class="px-4 pt-4 pb-1.5 text-[11px] font-semibold tracking-wider uppercase" :class="s.destaque ? 'text-alerta' : 'text-texto-fraco'">
+          {{ s.titulo }}
+        </div>
         <div
           v-for="it in s.itens"
           :key="it.mb.pub"
-          class="group flex items-center gap-2.5 px-4 py-1.5"
+          class="group mx-2 flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover-msg"
           :class="it.tipo === 'offline' ? 'opacity-40 hover:opacity-80' : ''"
           :title="it.mb.pub"
         >
@@ -126,7 +130,7 @@ async function mudarSons(ev) {
           </span>
           <span
             v-if="it.mb.no"
-            class="flex-none rounded bg-fundo-3 px-1 text-[10px] font-bold text-texto-fraco"
+            class="flex-none rounded-md border border-borda bg-fundo-3 px-1.5 text-[10px] font-bold text-texto-fraco"
             title="Nó sempre ligado: um computador do grupo que guarda e repassa o histórico e os anexos quando ninguém mais está online"
           >
             <span class="icon-[lucide--server]"></span> NÓ
@@ -140,7 +144,7 @@ async function mudarSons(ev) {
               v-for="a in it.acoes"
               :key="a.titulo"
               type="button"
-              class="mini rounded text-sm hover:bg-fundo-3 toque:px-2 toque:py-1.5"
+              class="mini rounded-lg text-sm hover:bg-fundo-4 toque:px-2 toque:py-1.5"
               :title="a.titulo"
               @click="a.rodar()"
             >
