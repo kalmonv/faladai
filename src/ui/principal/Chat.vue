@@ -42,7 +42,7 @@ function aoSoltar(ev) {
       </button>
       <button
         type="button"
-        class="mini hidden size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:grid"
+        class="mini hidden size-[30px] place-items-center rounded-lg text-base hover:bg-hover-msg md:grid"
         :class="paineis.lateralOculta && 'bg-hover-msg text-texto'"
         :title="paineis.lateralOculta ? 'Mostrar barra lateral' : 'Esconder barra lateral'"
         @click="paineis.lateralOculta = !paineis.lateralOculta"
@@ -65,27 +65,27 @@ function aoSoltar(ev) {
       </div>
       <!-- No celular, o microfone fica à mão sem abrir a gaveta. -->
       <template v-if="voz">
-        <button v-if="!voz.semMic" type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:hidden" :title="voz.mudo ? 'Ativar microfone' : 'Silenciar microfone'" @click="app.voz.alternarMudo()">
+        <button v-if="!voz.semMic" type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base md:hidden" :title="voz.mudo ? 'Ativar microfone' : 'Silenciar microfone'" @click="app.voz.alternarMudo()">
           <span :class="voz.mudo ? 'icon-[lucide--mic-off]' : 'icon-[lucide--mic]'"></span>
         </button>
-        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg text-perigo md:hidden" title="Sair da voz" @click="app.voz.sair()"><span class="icon-[lucide--phone-off]"></span></button>
+        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base text-perigo md:hidden" title="Sair da voz" @click="app.voz.sair()"><span class="icon-[lucide--phone-off]"></span></button>
       </template>
       <template v-if="podeUsar">
         <button
           v-if="canal"
           type="button"
-          class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg"
+          class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base"
           :class="painel === 'fixadas' && 'bg-hover-msg text-texto'"
           title="Mensagens fixadas"
           @click="alternar('fixadas')"
         >
           <span class="icon-[lucide--pin]"></span>
         </button>
-        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg" :class="painel === 'busca' && 'bg-hover-msg text-texto'" title="Buscar no grupo" @click="alternar('busca')">
+        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base" :class="painel === 'busca' && 'bg-hover-msg text-texto'" title="Buscar no grupo" @click="alternar('busca')">
           <span class="icon-[lucide--search]"></span>
         </button>
       </template>
-      <button v-if="temMembros" type="button" class="mini relative grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg lg:hidden" title="Membros" @click="paineis.direito = true">
+      <button v-if="temMembros" type="button" class="mini relative grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base lg:hidden" title="Membros" @click="paineis.direito = true">
         <span class="icon-[lucide--users]"></span>
         <span
           v-if="pedidos"

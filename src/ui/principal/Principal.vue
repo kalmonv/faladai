@@ -72,7 +72,7 @@ function aoSoltar(ev) {
 <template>
   <!-- Organização estilo Arc: barra lateral e membros direto sobre o "vidro da janela" (sem caixa);
        só o chat é cartão. No celular, o chat ocupa a tela e as colunas viram gavetas de vidro. -->
-  <div class="relative flex h-full overflow-hidden md:gap-2 md:py-2 md:pr-2 md:pl-2.5" @touchstart.passive="aoTocar" @touchend.passive="aoSoltar">
+  <div class="relative flex h-full overflow-hidden md:gap-2 md:py-2 md:pr-2 md:pl-1.5" @touchstart.passive="aoTocar" @touchend.passive="aoSoltar">
     <div class="janela" aria-hidden="true" />
     <!-- barra lateral: coluna fixa a partir do md (pode ser escondida pelo cabeçalho), gaveta no celular -->
     <div

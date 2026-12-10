@@ -158,7 +158,7 @@ const botao = (ligado, alerta = false) => [
 
 <template>
   <!-- Cartão da voz conectada, acima do cartão "eu" na coluna de canais. -->
-  <div class="bloco-sutil mx-1.5 mb-1.5 p-2.5 md:mx-0">
+  <div class="bloco-sutil mx-1.5 mb-1.5 p-2.5 md:mx-1">
     <div class="flex items-center justify-between gap-2">
       <div class="min-w-0">
         <div class="flex items-center gap-1.5 text-sm font-semibold text-sucesso">
