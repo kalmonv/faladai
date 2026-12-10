@@ -9,7 +9,28 @@ describe('backup da identidade', () => {
   it('sem senha: ida e volta', async () => {
     const codigo = await exportarBackup(dados);
     expect(inspecionarBackup(codigo).precisaSenha).toBe(false);
-    expect(await importarBackup(codigo)).toEqual({ pub: 'PUB', priv: 'PRIV', nome: 'Ana', grupos: [{ id: ID, secret: 'B'.repeat(43) }] });
+    expect(await importarBackup(codigo)).toEqual({
+      pub: 'PUB', priv: 'PRIV', nome: 'Ana', grupos: [{ id: ID, secret: 'B'.repeat(43) }], contato: null, contatos: [],
+    });
+  });
+
+  it('leva o cartão, os contatos e as conversas diretas; descarta o que não confere', async () => {
+    const C = 'C'.repeat(43);
+    const D = 'D'.repeat(43);
+    const codigo = await exportarBackup({
+      ...dados,
+      grupos: [...dados.grupos, { id: D, secret: D, dm: C }],
+      contato: 'E'.repeat(43),
+      contatos: [
+        { pub: C, nome: 'Bia', segredo: 'F'.repeat(43), status: 'aceito', dm: D, desde: 5 },
+        { pub: 'curta', nome: 'x', segredo: 'y', status: 'aceito' }, // chave inválida
+        { pub: 'G'.repeat(43), nome: '', segredo: 'ruim', status: 'inventado' }, // status inválido
+      ],
+    });
+    const r = await importarBackup(codigo);
+    expect(r.contato).toBe('E'.repeat(43));
+    expect(r.grupos).toEqual([{ id: ID, secret: 'B'.repeat(43) }, { id: D, secret: D, dm: C }]);
+    expect(r.contatos).toEqual([{ pub: C, nome: 'Bia', segredo: 'F'.repeat(43), status: 'aceito', dm: D, desde: 5 }]);
   });
 
   it('com senha: cifrado, e só abre com a senha certa', async () => {

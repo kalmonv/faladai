@@ -34,8 +34,11 @@ async function restaurarCodigo() {
   }
   if (!novo && !confirm('Isto SUBSTITUI a identidade atual deste aparelho. Se você não tiver backup dela, ela será perdida. Continuar?')) return;
   try {
-    const { grupos } = await app.restaurarIdentidade(codigo.value, senhaCodigo.value);
-    alert(`Identidade restaurada (${grupos} grupo(s)). O app vai recarregar.\n\n${AVISO_SYNC}`);
+    const r = await app.restaurarIdentidade(codigo.value, senhaCodigo.value);
+    const partes = [`${r.grupos} grupo(s)`];
+    if (r.conversas) partes.push(`${r.conversas} conversa(s) direta(s)`);
+    if (r.contatos) partes.push(`${r.contatos} contato(s)`);
+    alert(`Identidade restaurada (${partes.join(', ')}). O app vai recarregar.\n\n${AVISO_SYNC}`);
     location.reload();
   } catch (err) {
     alert(err.message);
@@ -100,6 +103,11 @@ async function abrir(senha) {
 
 const id = computed(() => arq.info?.identidade ?? null);
 const rotuloId = computed(() => id.value && `${id.value.nome ? `${id.value.nome} — ` : ''}${curta(id.value.pub)}…`);
+// Contatos e conversas diretas só servem para a identidade que os criou: a que fica depois de importar.
+const donoFinal = computed(() => (id.value && (novo || escolha.identidade) ? id.value.pub : app.eu));
+const contatosValem = computed(() => !!arq.info?.contatos.de && arq.info.contatos.de === donoFinal.value);
+const gruposVisiveis = computed(() => (arq.info?.grupos ?? []).filter((g) => !g.dm || contatosValem.value));
+const contatosDeOutro = computed(() => !contatosValem.value && !!(arq.info?.contatos.n || arq.info?.grupos.some((g) => g.dm)));
 
 async function importar() {
   const grupos = Object.keys(escolha.grupos).filter((g) => escolha.grupos[g]);
@@ -108,7 +116,11 @@ async function importar() {
   arq.importando = true;
   try {
     const r = await app.importarBackupCompleto(arq.info.lido, { identidade: escolha.identidade, grupos, anexos: escolha.anexos });
-    const partes = [`${r.grupos} grupo(s) novo(s)`, `${r.entradas} entrada(s) nova(s)`, `${r.anexos} anexo(s)`];
+    const partes = [`${r.grupos} grupo(s) novo(s)`];
+    if (r.conversas) partes.push(`${r.conversas} conversa(s) direta(s) nova(s)`);
+    if (r.contatos) partes.push(`${r.contatos} contato(s) novo(s)`);
+    partes.push(`${r.entradas} entrada(s) nova(s)`, `${r.anexos} anexo(s)`);
+    if (r.ignoradas) partes.push(`${r.ignoradas} conversa(s) direta(s) de outra identidade deixada(s) de fora`);
     if (r.rejeitadas) partes.push(`${r.rejeitadas} item(ns) rejeitado(s) por não conferirem (assinatura ou hash)`);
     alert(`Backup importado: ${partes.join(', ')}.` + (r.recarregar ? `\n\nO app vai recarregar. ${AVISO_SYNC}` : ''));
     if (r.recarregar) return location.reload();
@@ -164,14 +176,20 @@ async function importar() {
           </p>
         </template>
 
-        <div v-if="arq.info.grupos.length" class="text-sm font-semibold">Grupos:</div>
+        <div v-if="gruposVisiveis.length" class="text-sm font-semibold">Grupos e conversas:</div>
         <p v-else class="ajuda">Este backup não tem grupos.</p>
         <Caixa
-          v-for="g in arq.info.grupos"
+          v-for="g in gruposVisiveis"
           :key="g.id"
           v-model="escolha.grupos[g.id]"
           :rotulo="`${g.nome ?? 'Grupo sem nome'} — ${g.entradas} entrada(s)${g.jaTenho ? ' (já está aqui: só junta o que faltar)' : ''}`"
         />
+        <p v-if="contatosValem && arq.info.contatos.n" class="ajuda">
+          {{ arq.info.contatos.n }} contato(s): entram junto (os que já estão aqui não mudam).
+        </p>
+        <p v-else-if="contatosDeOutro" class="ajuda">
+          Os contatos e as conversas diretas deste backup são de outra identidade: ficam de fora.
+        </p>
         <Caixa
           v-if="arq.info.anexos.n > 0"
           v-model="escolha.anexos"

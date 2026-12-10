@@ -1,5 +1,5 @@
 <script setup>
-// Gera o arquivo .faladai: identidade, grupos escolhidos (convite + histórico) e anexos.
+// Gera o arquivo .faladai: identidade, grupos e conversas diretas escolhidos (convite + histórico), contatos e anexos.
 import { onMounted, reactive, ref, watch } from 'vue';
 import { usarApp } from '../contexto.js';
 import { EXTENSAO, MAX_REGISTRO_CIFRADO } from '../../core/backupCompleto.js';
@@ -15,7 +15,8 @@ const ANEXOS = [
 ];
 
 const { app } = usarApp();
-const grupos = ref(null); // null = carregando
+const grupos = ref(null); // null = carregando (grupos e conversas diretas)
+const nContatos = ref(0);
 const erro = ref(null);
 const escolha = reactive({ identidade: true, grupos: {}, anexos: 'enviados' });
 const tamanho = ref(null); // { bytes, n, foraPorTamanho }
@@ -28,6 +29,7 @@ onMounted(async () => {
     const r = await app.resumoParaBackup();
     escolha.grupos = Object.fromEntries(r.grupos.map((g) => [g.id, true]));
     grupos.value = r.grupos;
+    nContatos.value = r.contatos;
   } catch (err) {
     erro.value = err.message;
   }
@@ -80,16 +82,17 @@ async function gerar() {
 <template>
   <Bloco titulo="Backup completo (arquivo)">
     <p class="ajuda">
-      Um arquivo .faladai com sua identidade, o histórico inteiro dos grupos e, se quiser, os anexos. Serve para trocar de aparelho e também
-      para recuperar um grupo em que ninguém mais tem as mensagens.
+      Um arquivo .faladai com sua identidade, o histórico inteiro dos grupos e das conversas diretas, seus contatos e, se quiser, os
+      anexos. Serve para trocar de aparelho e também para recuperar um grupo em que ninguém mais tem as mensagens.
     </p>
     <p v-if="erro" class="aviso aviso-erro">{{ erro }}</p>
     <p v-else-if="!grupos" class="ajuda">Carregando…</p>
     <div v-else class="flex flex-col gap-2">
       <Caixa v-model="escolha.identidade" rotulo="Minha identidade (chave privada e apelido)" />
-      <div v-if="grupos.length" class="rotulo-secao mt-1.5">Grupos (convite e histórico completo):</div>
+      <div v-if="grupos.length" class="rotulo-secao mt-1.5">Grupos e conversas (convite e histórico completo):</div>
       <p v-else class="ajuda">Você ainda não está em nenhum grupo.</p>
       <Caixa v-for="g in grupos" :key="g.id" v-model="escolha.grupos[g.id]" :rotulo="`${g.nome ?? 'Sincronizando…'} — ${g.entradas} entrada(s)`" />
+      <p v-if="nContatos" class="ajuda">Seus {{ nContatos }} contato(s) e o seu cartão de contato vão junto.</p>
       <div class="rotulo-secao mt-1.5">Anexos:</div>
       <label v-for="[valor, rotulo] in ANEXOS" :key="valor" class="flex cursor-pointer items-center gap-2 text-sm">
         <input v-model="escolha.anexos" type="radio" name="anexos-backup" :value="valor" class="size-4 flex-none accent-destaque" />

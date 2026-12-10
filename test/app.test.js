@@ -295,7 +295,7 @@ describe('App com rede falsa', () => {
     await novo.iniciar();
     expect(novo.eu).not.toBe(ana.eu);
     await expect(novo.restaurarIdentidade(codigo, 'errada')).rejects.toThrow('Senha incorreta');
-    expect(await novo.restaurarIdentidade(codigo, 'senha-forte')).toEqual({ grupos: 1 });
+    expect(await novo.restaurarIdentidade(codigo, 'senha-forte')).toEqual({ grupos: 1, conversas: 0, contatos: 0 });
 
     // "Recarrega" o app: sem peers online, o grupo fica bloqueado para publicar.
     bia.grupos.get(g).sala.destruir();
@@ -345,7 +345,7 @@ describe('App com rede falsa', () => {
     await expect(novo.lerBackupCompleto(arquivo, 'errada')).rejects.toThrow('Senha incorreta');
     const info = await novo.lerBackupCompleto(arquivo, 'forte');
     expect(info.identidade).toMatchObject({ pub: ana.eu, nome: 'Ana', ehAtual: false });
-    expect(info.grupos).toEqual([{ id: g, nome: 'Amigos', entradas: 5, jaTenho: false }]);
+    expect(info.grupos).toEqual([{ id: g, dm: null, nome: 'Amigos', entradas: 5, jaTenho: false }]);
     expect(info.anexos.n).toBe(1);
 
     const r = await novo.importarBackupCompleto(info.lido, { identidade: true, grupos: [g], anexos: true });
@@ -1168,11 +1168,102 @@ describe('Contatos e conversas diretas', () => {
     await expect(ana.entrarPorConvite(`#contato=${ana.contatos.cartao()}`)).rejects.toThrow('cartão de contato');
   });
 
-  it('conversas diretas ficam fora do backup', async () => {
+  /** Ana "perde o aparelho": as conexões dela somem (a Bia continua online). */
+  function desligar(app) {
+    app.contatos.destruir();
+    for (const g of app.grupos.values()) app.desconectar(g);
+  }
+
+  it('código da identidade: contatos, cartão e conversa voltam; o histórico chega pela contato', async () => {
+    const { rede, ana, bia } = await amigas();
+    const dm = ana.listaGrupos().find((g) => g.dm === bia.eu).id;
+    await bia.enviarMensagem(dm, 'conversa', 'antes do backup');
+    await rede.ocioso();
+    const cartao = ana.contatos.cartao();
+    const codigo = await ana.exportarIdentidade();
+    desligar(ana);
+
+    const perfil = `teste-novo-${n++}`;
+    const novo = rede.app(perfil);
+    await novo.iniciar();
+    expect(await novo.restaurarIdentidade(codigo)).toEqual({ grupos: 0, conversas: 1, contatos: 1 });
+    const recarregado = rede.app(perfil);
+    await recarregado.iniciar();
+    await rede.ocioso();
+
+    // Mesmo cartão: a Bia (que só tem o antigo) continua achando a Ana.
+    expect(recarregado.contatos.cartao()).toBe(cartao);
+    expect(recarregado.contatos.registro(bia.eu)).toMatchObject({ status: 'aceito', nome: 'Bia', dm });
+    bia.contatos.discarAgora(ana.eu);
+    recarregado.contatos.discarAgora(bia.eu);
+    await rede.ocioso();
+    const g = recarregado.grupo(dm);
+    expect(g.nome).toBe('Bia');
+    expect(g.precisaSync).toBe(false);
+    expect(g.estado.mensagens.get('conversa').map((m) => m.texto)).toEqual(['antes do backup']);
+    await recarregado.enviarMensagem(dm, 'conversa', 'voltei');
+    await rede.ocioso();
+    expect(bia.grupo(dm).estado.mensagens.get('conversa').map((m) => m.texto)).toEqual(['antes do backup', 'voltei']);
+  });
+
+  it('arquivo completo: a conversa volta com o histórico mesmo com o contato offline', async () => {
+    const { rede, ana, bia } = await amigas();
+    const dm = ana.listaGrupos().find((g) => g.dm === bia.eu).id;
+    await bia.enviarMensagem(dm, 'conversa', 'guardada');
+    await rede.ocioso();
+    const { grupos, contatos } = await ana.resumoParaBackup();
+    expect(grupos).toEqual([expect.objectContaining({ id: dm, dm: bia.eu, nome: 'Conversa com Bia' })]);
+    expect(contatos).toBe(1);
+    const arquivo = await ana.exportarBackupCompleto({ anexos: 'nenhum' });
+    desligar(ana);
+    desligar(bia); // ninguém online
+
+    const perfil = `teste-completo-${n++}`;
+    const novo = rede.app(perfil);
+    await novo.iniciar();
+    const info = await novo.lerBackupCompleto(arquivo);
+    expect(info.grupos).toEqual([expect.objectContaining({ id: dm, dm: bia.eu, nome: 'Conversa com Bia' })]);
+    expect(info.contatos).toEqual({ n: 1, de: ana.eu });
+    const r = await novo.importarBackupCompleto(info.lido, { identidade: true });
+    expect(r).toMatchObject({ grupos: 0, conversas: 1, contatos: 1, ignoradas: 0, recarregar: true });
+
+    const recarregado = rede.app(perfil);
+    await recarregado.iniciar();
+    expect(recarregado.contatos.registro(bia.eu)).toMatchObject({ status: 'aceito', dm });
+    expect(recarregado.grupo(dm).nome).toBe('Bia');
+    expect(recarregado.grupo(dm).estado.mensagens.get('conversa').map((m) => m.texto)).toEqual(['guardada']);
+  });
+
+  it('arquivo de outra identidade: contatos e conversas diretas ficam de fora; grupos entram', async () => {
     const { ana, bia } = await amigas();
     const g = await ana.criarGrupo('Turma');
-    const { grupos } = await ana.resumoParaBackup();
-    expect(grupos.map((x) => x.id)).toEqual([g]);
-    expect(ana.listaGrupos().some((x) => x.dm === bia.eu)).toBe(true);
+    const arquivo = await ana.exportarBackupCompleto({ identidade: false, anexos: 'nenhum' });
+
+    const rede2 = new RedeFalsa();
+    const cida = await pessoa(rede2, 'Cida');
+    const info = await cida.lerBackupCompleto(arquivo);
+    const r = await cida.importarBackupCompleto(info.lido, {});
+    expect(r).toMatchObject({ grupos: 1, conversas: 0, contatos: 0, ignoradas: 1 });
+    expect(cida.grupos.has(g)).toBe(true);
+    expect(cida.contatos.lista()).toEqual([]);
+    expect(cida.listaGrupos().some((x) => x.dm === bia.eu)).toBe(false);
+  });
+
+  it('mesma identidade: importar junta os contatos que faltam e não mexe nos que existem', async () => {
+    const { rede, ana, bia } = await amigas();
+    const cida = await pessoa(rede, 'Cida');
+    await cida.contatos.adicionar(ana.contatos.cartao());
+    await rede.ocioso(); // pedido recebido pela Ana
+    const arquivo = await ana.exportarBackupCompleto({ identidade: false, anexos: 'nenhum' });
+    await ana.contatos.remover(bia.eu); // depois do backup
+    await rede.ocioso();
+    await ana.db.contatos.delete(cida.eu); // como se nunca tivesse chegado
+    ana.contatos.registros.delete(cida.eu);
+
+    const info = await ana.lerBackupCompleto(arquivo);
+    const r = await ana.importarBackupCompleto(info.lido, { grupos: [] });
+    expect(r.contatos).toBe(1); // só a Cida: a Bia (recusada depois do backup) continua como está
+    expect(ana.contatos.registro(cida.eu)).toMatchObject({ status: 'recebido' });
+    expect(ana.contatos.registro(bia.eu)).toMatchObject({ status: 'recusado' });
   });
 });

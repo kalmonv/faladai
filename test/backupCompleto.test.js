@@ -33,6 +33,28 @@ describe('backup completo (.faladai)', () => {
     expect((await arquivo(1)).type).toBe('application/octet-stream');
   });
 
+  it('contatos, cartão e conversas diretas vão no manifesto; o que não confere é descartado', async () => {
+    const C = 'C'.repeat(43);
+    const blob = await gerarArquivoBackup({
+      ...conteudo(),
+      identidade: { pub: 'pub', priv: 'priv', nome: 'Ana', contato: 'E'.repeat(43) },
+      grupos: [{ id: ID, secret: ID, dm: C, entradas: [] }],
+      eu: 'P'.repeat(43),
+      contatos: [{ pub: C, nome: 'Bia', segredo: 'F'.repeat(43), status: 'aceito', dm: ID, desde: 1 }, { pub: 'ruim', status: 'aceito' }],
+    });
+    const { manifesto } = await lerArquivoBackup(blob);
+    expect(manifesto.identidade.contato).toBe('E'.repeat(43));
+    expect(manifesto.grupos[0]).toEqual({ id: ID, secret: ID, dm: C, entradas: [] });
+    expect(manifesto.eu).toBe('P'.repeat(43));
+    expect(manifesto.contatos).toEqual([{ pub: C, nome: 'Bia', segredo: 'F'.repeat(43), status: 'aceito', dm: ID, desde: 1 }]);
+  });
+
+  it('backup antigo (sem contatos): manifesto com lista vazia', async () => {
+    const { manifesto } = await lerArquivoBackup(await gerarArquivoBackup(conteudo(), ''));
+    expect(manifesto.contatos).toEqual([]);
+    expect(manifesto.eu).toBeNull();
+  });
+
   it('com senha: conteúdo ilegível sem ela', async () => {
     const blob = await gerarArquivoBackup(conteudo(), 'segredo', rapido);
     expect((await inspecionarArquivoBackup(blob)).precisaSenha).toBe(true);

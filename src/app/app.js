@@ -250,9 +250,11 @@ export class App extends EventTarget {
   async exportarIdentidade(senha = '') {
     const reg = await this.identidadeParaBackup();
     if (!reg) throw new Error('Este perfil ainda não tem identidade');
-    // Conversas diretas ficam fora: dependem dos contatos, que não vão no backup.
-    const grupos = (await this.db.grupos.toArray()).filter((g) => !g.dm);
-    return exportarBackup({ pub: reg.pub, priv: reg.priv, nome: reg.nome, grupos }, senha);
+    // Grupos e conversas diretas (sem histórico) e os contatos, com o meu cartão: quem já tem o meu
+    // cartão continua me achando depois de restaurar.
+    const grupos = await this.db.grupos.toArray();
+    const contatos = await this.db.contatos.toArray();
+    return exportarBackup({ pub: reg.pub, priv: reg.priv, nome: reg.nome, grupos, contato: reg.contato, contatos }, senha);
   }
 
   /**
@@ -262,14 +264,17 @@ export class App extends EventTarget {
    * (senão novas entradas repetiriam seqs já usados e seriam descartadas pelos outros).
    */
   async restaurarIdentidade(codigo, senha = '') {
-    const { pub, priv, nome, grupos } = await importarBackup(codigo, senha);
+    const { pub, priv, nome, grupos, contato, contatos } = await importarBackup(codigo, senha);
     await conferirParDeChaves(pub, priv);
-    await this.trocarIdentidade({ pub, priv, nome }, grupos);
-    return { grupos: grupos.length };
+    await this.trocarIdentidade({ pub, priv, nome, contato }, grupos, contatos);
+    return { grupos: grupos.filter((g) => !g.dm).length, conversas: grupos.filter((g) => g.dm).length, contatos: contatos.length };
   }
 
-  /** Grava outra identidade neste perfil (o app precisa ser recarregado depois). */
-  async trocarIdentidade({ pub, priv, nome }, grupos = []) {
+  /**
+   * Grava outra identidade neste perfil (o app precisa ser recarregado depois). `contatos` são os do backup,
+   * da mesma identidade: juntam-se aos daqui sem substituir nenhum.
+   */
+  async trocarIdentidade({ pub, priv, nome, contato = null }, grupos = [], contatos = []) {
     await this.voz.sair();
     for (const g of this.grupos.values()) this.desconectar(g);
     this.grupos.clear();
@@ -277,18 +282,25 @@ export class App extends EventTarget {
     this.contatos = null;
 
     await this.db.transaction('rw', this.db.identidade, this.db.grupos, this.db.contatos, this.db.entradas, async () => {
-      await this.db.identidade.put({ id: 'eu', pub, priv, nome: nome ?? this.nome });
-      // Contatos e conversas diretas são da identidade anterior.
-      await this.db.contatos.clear();
-      for (const g of await this.db.grupos.toArray()) {
-        if (!g.dm) continue;
-        await this.db.grupos.delete(g.id);
-        await this.db.entradas.where('g').equals(g.id).delete();
+      const atual = await this.db.identidade.get('eu');
+      const mesma = atual?.pub === pub;
+      // Meu cartão: o deste aparelho, se a identidade é a mesma (pode ser mais novo); senão, o do backup.
+      const meuCartao = (mesma && atual.contato) || contato;
+      await this.db.identidade.put({ id: 'eu', pub, priv, nome: nome ?? this.nome, ...(meuCartao && { contato: meuCartao }) });
+      if (!mesma) {
+        // Contatos e conversas diretas são da identidade anterior.
+        await this.db.contatos.clear();
+        for (const g of await this.db.grupos.toArray()) {
+          if (!g.dm) continue;
+          await this.db.grupos.delete(g.id);
+          await this.db.entradas.where('g').equals(g.id).delete();
+        }
       }
       for (const g of await this.db.grupos.toArray()) await this.db.grupos.update(g.id, { precisaSync: true });
-      for (const { id, secret } of grupos) {
-        if (!(await this.db.grupos.get(id))) await this.db.grupos.put({ id, secret, entrouEm: Date.now(), precisaSync: true });
+      for (const { id, secret, dm } of grupos) {
+        if (!(await this.db.grupos.get(id))) await this.db.grupos.put({ id, secret, entrouEm: Date.now(), precisaSync: true, ...(dm && { dm }) });
       }
+      for (const c of contatos) if (c.pub !== pub && !(await this.db.contatos.get(c.pub))) await this.db.contatos.put(c);
     });
   }
 
@@ -320,13 +332,14 @@ export class App extends EventTarget {
 
   /** Dados para a tela de backup: grupos (com tamanho do log) e quanto pesam os anexos. */
   async resumoParaBackup() {
-    const grupos = [...this.grupos.values()].filter((g) => !g.dm).map((g) => ({
+    const grupos = [...this.grupos.values()].map((g) => ({
       id: g.id,
-      nome: g.estado.nome,
+      dm: g.dm,
+      nome: g.dm ? `Conversa com ${this.nomeContato(g.dm, g.estado)}` : g.estado.nome,
       entradas: g.entradas.length,
       bytes: JSON.stringify(g.entradas).length,
     }));
-    return { grupos };
+    return { grupos, contatos: await this.db.contatos.count() };
   }
 
   /** Quantos anexos e bytes entram no backup com essa escolha (e quantos ficam de fora por causa da senha). */
@@ -342,28 +355,39 @@ export class App extends EventTarget {
    * Sem senha, quem tiver o arquivo lê suas conversas (e, com a identidade, vira você).
    */
   async exportarBackupCompleto({ identidade = true, grupos, anexos = 'enviados', senha = '' } = {}, opcoes) {
-    const ids = (grupos ?? [...this.grupos.keys()]).filter((id) => this.grupos.has(id) && !this.grupos.get(id).dm);
+    const ids = (grupos ?? [...this.grupos.keys()]).filter((id) => this.grupos.has(id));
     const reg = identidade ? await this.identidadeParaBackup() : null;
     const lista = await Promise.all(
-      ids.map(async (id) => ({ id, secret: this.grupos.get(id).secret, entradas: await entradasDoGrupo(this.db, id) })),
+      ids.map(async (id) => {
+        const g = this.grupos.get(id);
+        return { id, secret: g.secret, dm: g.dm, entradas: await entradasDoGrupo(this.db, id) };
+      }),
     );
     const arquivos = await this.anexosParaBackup(ids, anexos, { cifrado: !!senha });
-    return gerarArquivoBackup({ identidade: reg, grupos: lista, arquivos }, senha, opcoes);
+    // Contatos sempre vão (são pequenos), marcados com a identidade dona deles.
+    const contatos = await this.db.contatos.toArray();
+    return gerarArquivoBackup({ identidade: reg, grupos: lista, arquivos, eu: this.eu, contatos }, senha, opcoes);
   }
 
   /** Abre um arquivo de backup. Devolve o conteúdo (para escolher o que importar) e um resumo. */
   async lerBackupCompleto(arquivo, senha = '') {
     const lido = await lerArquivoBackup(arquivo, senha);
     const { manifesto } = lido;
+    const nomeDoContato = (pub) => manifesto.contatos.find((c) => c.pub === pub)?.nome ?? curta(pub);
     return {
       lido,
       identidade: manifesto.identidade ? { pub: manifesto.identidade.pub, nome: manifesto.identidade.nome, ehAtual: manifesto.identidade.pub === this.eu } : null,
       grupos: manifesto.grupos.map((g) => ({
         id: g.id,
-        nome: g.entradas.find((e) => e?.tipo === 'grupo.criar' && e.id === g.id)?.dados?.nome ?? null,
+        dm: g.dm ?? null,
+        nome: g.dm
+          ? `Conversa com ${nomeDoContato(g.dm)}`
+          : (g.entradas.find((e) => e?.tipo === 'grupo.criar' && e.id === g.id)?.dados?.nome ?? null),
         entradas: g.entradas.length,
         jaTenho: this.grupos.has(g.id),
       })),
+      // Contatos (e conversas diretas) só valem para a identidade que os criou (manifesto.eu).
+      contatos: { n: manifesto.contatos.length, de: manifesto.eu },
       anexos: { n: manifesto.arquivos.length, bytes: manifesto.arquivos.reduce((t, a) => t + a.tamanho, 0) },
       criadoEm: manifesto.criadoEm,
     };
@@ -376,19 +400,30 @@ export class App extends EventTarget {
    */
   async importarBackupCompleto(lido, { identidade = false, grupos, anexos = true } = {}) {
     const { manifesto, arquivo } = lido;
-    const res = { grupos: 0, entradas: 0, anexos: 0, rejeitadas: 0, recarregar: false };
+    const res = { grupos: 0, conversas: 0, contatos: 0, entradas: 0, anexos: 0, rejeitadas: 0, ignoradas: 0, recarregar: false };
 
     const id = manifesto.identidade;
     // Sem identidade neste perfil (tela de início), só dá para importar junto com a do backup.
     if (!this.chaves && !(identidade && id)) throw new Error('Para começar por este backup, ele precisa conter a identidade.');
+    // Contatos e conversas diretas são da identidade que gerou o backup: só entram se for a que fica.
+    const dono = identidade && id ? id.pub : this.eu;
+    const contatosValem = !!manifesto.eu && manifesto.eu === dono;
+    const contatos = contatosValem ? manifesto.contatos : [];
     if (identidade && id && id.pub !== this.eu) {
       await conferirParDeChaves(id.pub, id.priv);
-      await this.trocarIdentidade(id);
+      await this.trocarIdentidade(id, [], contatos);
+      res.contatos = contatos.length;
       res.recarregar = true;
+    } else if (contatos.length) {
+      res.contatos = (await this.contatos?.importar(contatos)) ?? 0;
     }
 
     const escolhidos = manifesto.grupos.filter((g) => !grupos || grupos.includes(g.id));
     for (const mg of escolhidos) {
+      if (mg.dm && !contatosValem) {
+        res.ignoradas++; // conversa de outra identidade: não teria com quem sincronizar
+        continue;
+      }
       const validas = [];
       for (const e of mg.entradas) {
         if (await validarEntrada(e, mg.id)) validas.push(e);
@@ -396,8 +431,9 @@ export class App extends EventTarget {
       }
       if (!(await this.db.grupos.get(mg.id))) {
         // Grupo novo neste aparelho: não sabemos até que seq já publicamos nele.
-        await this.db.grupos.put({ id: mg.id, secret: mg.secret, entrouEm: Date.now(), precisaSync: true });
-        res.grupos++;
+        await this.db.grupos.put({ id: mg.id, secret: mg.secret, entrouEm: Date.now(), precisaSync: true, ...(mg.dm && { dm: mg.dm }) });
+        if (mg.dm) res.conversas++;
+        else res.grupos++;
       }
       const novas = await inserirEntradas(this.db, mg.id, validas);
       res.entradas += novas.length;

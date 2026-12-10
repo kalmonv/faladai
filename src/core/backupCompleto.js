@@ -4,7 +4,11 @@
 //   "FALADAI\x01"                       8 bytes
 //   u32 tamanho + JSON do cabeçalho     { tipo: 'faladai-arquivo', v: 1, cifrado, it?, sal? }
 //   registros: u32 tamanho + bytes      cifrado: iv (12 bytes) + AES-GCM, com o índice do registro como AAD
-//     registro 0   = manifesto JSON { criadoEm, identidade, grupos: [{ id, secret, entradas }], arquivos: [{ hash, nome, mime, tamanho, origem }] }
+//     registro 0   = manifesto JSON { criadoEm, identidade, grupos: [{ id, secret, dm?, entradas }], arquivos: [{ hash, nome, mime, tamanho, origem }],
+//                    eu?, contatos? }
+//       identidade.contato?: meu segredo de contato; eu: chave de quem gerou (os contatos são dela);
+//       contatos: [{ pub, nome, segredo, status, dm }]; dm: conversa direta (chave do contato).
+//       Os campos com "?" vieram depois: versões antigas os ignoram.
 //     registro i>0 = conteúdo de manifesto.arquivos[i - 1]
 //
 // Cada registro é cifrado à parte (um anexo por vez na memória) e a leitura é preguiçosa
@@ -12,7 +16,7 @@
 // Ninguém confia no conteúdo: quem importa confere a assinatura de cada entrada e o hash de cada anexo.
 
 import { utf8, b64url, fromB64url } from './bytes.js';
-import { chaveDaSenha, ITERACOES } from './backup.js';
+import { chaveDaSenha, ITERACOES, grupoParaBackup, limparContatos } from './backup.js';
 
 export const EXTENSAO = '.faladai';
 const MAGICO = utf8('FALADAI\x01');
@@ -36,7 +40,7 @@ export const MAX_REGISTRO_CIFRADO = 100 * 1024 * 1024;
  * Monta o arquivo. `arquivos` = [{ hash, nome, mime, origem, blob }].
  * Devolve um Blob pronto para download.
  */
-export async function gerarArquivoBackup({ identidade = null, grupos, arquivos = [] }, senha = '', { iteracoes = ITERACOES } = {}) {
+export async function gerarArquivoBackup({ identidade = null, grupos, arquivos = [], eu = null, contatos = [] }, senha = '', { iteracoes = ITERACOES } = {}) {
   const cab = { tipo: TIPO, v: 1, cifrado: !!senha };
   let chave = null;
   if (senha) {
@@ -47,8 +51,13 @@ export async function gerarArquivoBackup({ identidade = null, grupos, arquivos =
   }
   const manifesto = {
     criadoEm: Date.now(),
-    identidade: identidade && { pub: identidade.pub, priv: identidade.priv, nome: identidade.nome ?? null },
-    grupos: grupos.map(({ id, secret, entradas }) => ({ id, secret, entradas })),
+    identidade: identidade && {
+      pub: identidade.pub, priv: identidade.priv, nome: identidade.nome ?? null,
+      ...(ID_RE.test(identidade.contato ?? '') && { contato: identidade.contato }),
+    },
+    grupos: grupos.map((g) => ({ ...grupoParaBackup(g), entradas: g.entradas })),
+    ...(eu && { eu }),
+    ...(contatos.length && { contatos: limparContatos(contatos) }),
     arquivos: arquivos.map(({ hash, nome, mime, origem, blob }) => ({ hash, nome, mime, origem, tamanho: blob.size })),
   };
 
@@ -102,6 +111,10 @@ function validarManifesto(m, nRegistros) {
     throw corrompido();
   }
   if (arquivos.length + 1 !== nRegistros) throw corrompido();
+  for (const g of grupos) if (g.dm !== undefined && !ID_RE.test(g.dm ?? '')) delete g.dm;
+  if (identidade && identidade.contato !== undefined && !ID_RE.test(identidade.contato ?? '')) delete identidade.contato;
+  m.eu = ID_RE.test(m.eu ?? '') ? m.eu : null;
+  m.contatos = limparContatos(m.contatos);
   for (const a of arquivos) {
     a.nome = typeof a.nome === 'string' ? a.nome.slice(0, 255) : 'arquivo';
     a.mime = typeof a.mime === 'string' ? a.mime.slice(0, 100) : 'application/octet-stream';

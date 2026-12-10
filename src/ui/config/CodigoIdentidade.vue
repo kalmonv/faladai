@@ -1,5 +1,5 @@
 <script setup>
-// Código de texto com a chave e os convites dos grupos (sem as mensagens).
+// Código de texto com a chave, os convites dos grupos e os contatos (sem as mensagens).
 import { ref } from 'vue';
 import { usarApp } from '../contexto.js';
 import { baixarBlob, copiar } from '../util.js';
@@ -30,7 +30,7 @@ const copiarCodigo = async () => alert((await copiar(codigo.value)) ? 'Código c
 <template>
   <Bloco titulo="Código da identidade (só a chave)">
     <p class="ajuda">
-      Um texto curto, fácil de copiar ou guardar num gerenciador de senhas, com sua chave e o convite dos grupos — sem as mensagens. Sem
+      Um texto curto, fácil de copiar ou guardar num gerenciador de senhas, com sua chave, o convite dos grupos e seus contatos — sem as mensagens (elas voltam de quem estiver online). Sem
       conta, perder este aparelho (ou os dados do navegador) sem backup é perder sua identidade para sempre; se você for dono de um grupo,
       ninguém mais conseguirá administrá-lo.
     </p>

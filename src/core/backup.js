@@ -1,13 +1,36 @@
 // Backup da identidade: a chave privada + os grupos (id e senha), para restaurar em outro aparelho.
+// Também os contatos e as conversas diretas (sem histórico: ele volta pela conexão com cada contato).
 //
 // Formato (JSON, depois base64url num "código" de texto):
-//   { tipo: 'faladai-backup', v: 1, pub, priv, nome, grupos: [{ id, secret }] }
+//   { tipo: 'faladai-backup', v: 1, pub, priv, nome, grupos: [{ id, secret, dm? }], contato?, contatos? }
+//   contato: meu segredo de contato (o cartão); contatos: [{ pub, nome, segredo, status, dm }].
+//   Os campos com "?" vieram depois: versões antigas os ignoram (e veem as conversas como grupos comuns).
 // Com senha, o conteúdo vai cifrado (PBKDF2-SHA256 600k iterações + AES-GCM):
 //   { tipo: 'faladai-backup', v: 1, cifrado: true, sal, iv, dados }
 
 import { b64url, fromB64url, utf8 } from './bytes.js';
 
 const TIPO = 'faladai-backup';
+const ID_RE = /^[A-Za-z0-9_-]{43}$/;
+const STATUS_CONTATO = ['enviado', 'recebido', 'aceito', 'recusado'];
+
+/** Grupo como vai no backup: id, senha e, numa conversa direta, a chave do contato. */
+export const grupoParaBackup = ({ id, secret, dm }) => ({ id, secret, ...(ID_RE.test(dm ?? '') && { dm }) });
+
+/** Contatos válidos de um backup (o que não confere é descartado), no formato da tabela `contatos`. */
+export function limparContatos(lista) {
+  if (!Array.isArray(lista)) return [];
+  return lista
+    .filter((c) => ID_RE.test(c?.pub ?? '') && STATUS_CONTATO.includes(c.status))
+    .map((c) => ({
+      pub: c.pub,
+      nome: typeof c.nome === 'string' && c.nome.trim() ? c.nome.trim().slice(0, 32) : null,
+      segredo: ID_RE.test(c.segredo ?? '') ? c.segredo : null,
+      status: c.status,
+      dm: ID_RE.test(c.dm ?? '') ? c.dm : null,
+      desde: Number.isFinite(c.desde) ? c.desde : Date.now(),
+    }));
+}
 export const ITERACOES = 600_000;
 const dec = new TextDecoder();
 
@@ -24,8 +47,12 @@ export async function chaveDaSenha(senha, sal, iteracoes) {
 }
 
 /** Gera o código de backup (texto). Sem senha, qualquer um com o código vira você. */
-export async function exportarBackup({ pub, priv, nome, grupos }, senha = '', { iteracoes = ITERACOES } = {}) {
-  const conteudo = { tipo: TIPO, v: 1, pub, priv, nome: nome ?? null, grupos: grupos.map(({ id, secret }) => ({ id, secret })) };
+export async function exportarBackup({ pub, priv, nome, grupos, contato, contatos = [] }, senha = '', { iteracoes = ITERACOES } = {}) {
+  const conteudo = {
+    tipo: TIPO, v: 1, pub, priv, nome: nome ?? null, grupos: grupos.map(grupoParaBackup),
+    ...(ID_RE.test(contato ?? '') && { contato }),
+    ...(contatos.length && { contatos: limparContatos(contatos) }),
+  };
   let pacote = conteudo;
   if (senha) {
     const sal = crypto.getRandomValues(new Uint8Array(16));
@@ -49,7 +76,7 @@ export function inspecionarBackup(codigo) {
   return { pacote, precisaSenha: !!pacote.cifrado };
 }
 
-/** Decifra (se preciso) e valida. Devolve { pub, priv, nome, grupos }. */
+/** Decifra (se preciso) e valida. Devolve { pub, priv, nome, grupos, contato, contatos }. */
 export async function importarBackup(codigo, senha = '') {
   let { pacote } = inspecionarBackup(codigo);
   if (pacote.cifrado) {
@@ -63,10 +90,14 @@ export async function importarBackup(codigo, senha = '') {
     }
   }
   const { pub, priv, nome, grupos } = pacote;
-  const idRe = /^[A-Za-z0-9_-]{43}$/;
   if (typeof pub !== 'string' || typeof priv !== 'string') throw new Error('Backup incompleto');
-  if (!Array.isArray(grupos) || !grupos.every((g) => idRe.test(g?.id ?? '') && idRe.test(g?.secret ?? ''))) {
+  if (!Array.isArray(grupos) || !grupos.every((g) => ID_RE.test(g?.id ?? '') && ID_RE.test(g?.secret ?? ''))) {
     throw new Error('Lista de grupos inválida no backup');
   }
-  return { pub, priv, nome: typeof nome === 'string' ? nome : null, grupos };
+  return {
+    pub, priv, nome: typeof nome === 'string' ? nome : null,
+    grupos: grupos.map(grupoParaBackup),
+    contato: ID_RE.test(pacote.contato ?? '') ? pacote.contato : null,
+    contatos: limparContatos(pacote.contatos),
+  };
 }

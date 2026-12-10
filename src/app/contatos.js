@@ -211,6 +211,23 @@ export class Contatos extends EventTarget {
     return this.cartao();
   }
 
+  /**
+   * Contatos vindos de um backup (já limpos, da minha identidade): entram os que não existem aqui;
+   * os daqui nunca são substituídos (podem ser mais novos). Devolve quantos entraram.
+   */
+  async importar(lista) {
+    let n = 0;
+    for (const c of lista) {
+      if (c.pub === this.app.eu || this.registros.has(c.pub)) continue;
+      await this.salvar(c);
+      if (c.status === 'aceito') this.rede?.liberar(c.pub);
+      if (this.deveDiscar(c)) this.discarJa(c.pub);
+      n++;
+    }
+    if (n) this.mudou();
+    return n;
+  }
+
   /** Disca já (ex.: abriu a conversa e o contato não está conectado). */
   discarAgora(pub) {
     const r = this.registros.get(pub);
