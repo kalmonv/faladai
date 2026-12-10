@@ -1,7 +1,7 @@
 // Serviço central: junta identidade, banco local, log de entradas, estado, salas P2P e configurações.
 // A interface só fala com esta classe.
 
-import { aleatorio, sha256, b64url } from '../core/bytes.js';
+import { aleatorio, b64url } from '../core/bytes.js';
 import { gerarChaves, carregarChaves, assinar, verificar } from '../core/identidade.js';
 import { Relogio, ler as lerHlc, formatar as formatarHlc } from '../core/relogio.js';
 import { criarEntrada, validarEntrada } from '../core/entrada.js';
@@ -14,16 +14,14 @@ import { curta } from '../core/identidade.js';
 import { politica, entradasVisiveis } from '../core/acesso.js';
 import { exportarBackup, importarBackup } from '../core/backup.js';
 import { cifrarChave, decifrarChave } from '../core/cofre.js';
-import { gerarArquivoBackup, lerArquivoBackup } from '../core/backupCompleto.js';
+import { gerarArquivoBackup, lerArquivoBackup, MAX_REGISTRO_CIFRADO } from '../core/backupCompleto.js';
+import { hashDe } from '../core/hashArquivo.js';
 import { abrirBanco, inserirEntradas, entradasDoGrupo, ultimoSeq } from '../db/banco.js';
 import { Sala, STATUS } from '../net/sala.js';
+import { criarParciaisOPFS } from '../net/parciais.js';
 import { opcoesRede } from '../net/rede.js';
 import { Config } from './config.js';
 import { Voz } from './voz.js';
-
-async function hashDe(blob) {
-  return b64url(await sha256(new Uint8Array(await blob.arrayBuffer())));
-}
 
 /** Lança se a chave privada for inválida ou não corresponder à pública. */
 async function conferirParDeChaves(pub, priv) {
@@ -55,10 +53,13 @@ export class App extends EventTarget {
    * @param {object} [o]
    * @param {boolean} [o.ehNo]  nó sempre ligado (src/no/): se anuncia como nó no perfil e no pedido de entrada
    * @param {object} [o.opcoesSala]  repassadas a cada Sala (ex.: wrtc no Node)
+   * @param {object|null} [o.parciais]  onde gravar downloads em andamento (padrão: OPFS, se o navegador grava
+   *   nele; o nó troca pelo disco antes de iniciar()). null = na memória, até 100 MB.
    */
-  constructor({ perfil = 'principal', criarSala = (o) => new Sala(o), ehNo = false, opcoesSala = {} } = {}) {
+  constructor({ perfil = 'principal', criarSala = (o) => new Sala(o), ehNo = false, opcoesSala = {}, parciais = criarParciaisOPFS(perfil) } = {}) {
     super();
     this.perfil = perfil;
+    this.parciais = parciais;
     this.ehNo = ehNo;
     this.opcoesSala = opcoesSala;
     this.criarSala = criarSala;
@@ -270,12 +271,15 @@ export class App extends EventTarget {
     return hashes;
   }
 
-  /** Anexos guardados neste aparelho que entrariam no backup ('enviados' ou 'todos'). */
-  async anexosParaBackup(gruposIds, modo) {
+  /**
+   * Anexos guardados neste aparelho que entrariam no backup ('enviados' ou 'todos'). Com senha (cifrado),
+   * os maiores que MAX_REGISTRO_CIFRADO ficam de fora: cada anexo é cifrado inteiro na memória.
+   */
+  async anexosParaBackup(gruposIds, modo, { cifrado = false } = {}) {
     if (modo !== 'enviados' && modo !== 'todos') return [];
     const hashes = this.hashesDeAnexos(gruposIds);
     const lista = await this.db.arquivos.bulkGet([...hashes]);
-    return lista.filter((a) => a?.blob && (modo === 'todos' || a.origem === 'enviado'));
+    return lista.filter((a) => a?.blob && (modo === 'todos' || a.origem === 'enviado') && (!cifrado || a.blob.size <= MAX_REGISTRO_CIFRADO));
   }
 
   /** Dados para a tela de backup: grupos (com tamanho do log) e quanto pesam os anexos. */
@@ -289,10 +293,12 @@ export class App extends EventTarget {
     return { grupos };
   }
 
-  /** Quantos anexos e bytes entram no backup com essa escolha. */
-  async tamanhoAnexosBackup(gruposIds, modo) {
-    const lista = await this.anexosParaBackup(gruposIds, modo);
-    return { n: lista.length, bytes: lista.reduce((t, a) => t + a.blob.size, 0) };
+  /** Quantos anexos e bytes entram no backup com essa escolha (e quantos ficam de fora por causa da senha). */
+  async tamanhoAnexosBackup(gruposIds, modo, { cifrado = false } = {}) {
+    const lista = await this.anexosParaBackup(gruposIds, modo, { cifrado });
+    const res = { n: lista.length, bytes: lista.reduce((t, a) => t + a.blob.size, 0) };
+    if (cifrado) res.foraPorTamanho = (await this.anexosParaBackup(gruposIds, modo)).length - lista.length;
+    return res;
   }
 
   /**
@@ -305,7 +311,7 @@ export class App extends EventTarget {
     const lista = await Promise.all(
       ids.map(async (id) => ({ id, secret: this.grupos.get(id).secret, entradas: await entradasDoGrupo(this.db, id) })),
     );
-    const arquivos = await this.anexosParaBackup(ids, anexos);
+    const arquivos = await this.anexosParaBackup(ids, anexos, { cifrado: !!senha });
     return gerarArquivoBackup({ identidade: reg, grupos: lista, arquivos }, senha, opcoes);
   }
 
@@ -509,6 +515,7 @@ export class App extends EventTarget {
       receber: (lista) => this.receber(g.id, lista),
       status: this.config.get('status'),
       obterArquivo: (hash) => this.arquivoLocal(hash),
+      parciais: this.parciais,
     });
     sala.addEventListener('mudou', () => this.avisar());
     sala.addEventListener('resumo', (ev) => this.aoReceberResumo(g, ev.detail.r, ev.detail.autor));
@@ -903,6 +910,7 @@ export class App extends EventTarget {
     if (arquivos.length > MAX_ANEXOS) throw new Error(`No máximo ${MAX_ANEXOS} arquivos por mensagem`);
     const grande = arquivos.find((f) => f.size > MAX_ARQUIVO);
     if (grande) throw new Error(`"${grande.name}" passa do limite de ${MAX_ARQUIVO / 1024 / 1024} MB`);
+    await this.garantirEspaco(arquivos.reduce((t, f) => t + f.size, 0));
 
     const anexos = [];
     for (const f of arquivos) {
@@ -942,7 +950,8 @@ export class App extends EventTarget {
 
   /**
    * Devolve o Blob de um anexo: do banco local ou baixado de um peer online.
-   * O conteúdo baixado só é aceito se o SHA-256 bater com o hash da mensagem.
+   * O conteúdo baixado só é aceito se o SHA-256 bater com o hash da mensagem (a Sala real confere enquanto
+   * baixa; senão, é conferido aqui).
    */
   async obterArquivo(grupoId, anexo, aoProgresso) {
     const local = await this.arquivoLocal(anexo.hash);
@@ -952,13 +961,21 @@ export class App extends EventTarget {
     const sala = this.salaDe(grupoId);
     if (!sala) throw new Error('Grupo não encontrado');
     const p = (async () => {
+      // Com parciais, o arquivo ocupa o dobro até ser copiado para o banco.
+      await this.garantirEspaco(anexo.tamanho * (this.parciais ? 2 : 1));
       const blob = await sala.baixarArquivo(anexo.hash, { tamanho: anexo.tamanho, aoProgresso });
-      if (blob.size !== anexo.tamanho || (await hashDe(blob)) !== anexo.hash) {
+      if (blob.size !== anexo.tamanho || (!sala.confereHash && (await hashDe(blob)) !== anexo.hash)) {
+        await this.parciais?.apagar(anexo.hash).catch(() => {});
         throw new Error('Arquivo recebido não confere com o original');
       }
       const final = new Blob([blob], { type: anexo.mime });
-      await this.db.arquivos.put({ hash: anexo.hash, blob: final, mime: anexo.mime, nome: anexo.nome, origem: 'baixado' });
-      return final;
+      // Transação explícita: só depois do commit o banco tem a própria cópia e o parcial pode sumir.
+      await this.db.transaction('rw', this.db.arquivos, () =>
+        this.db.arquivos.put({ hash: anexo.hash, blob: final, mime: anexo.mime, nome: anexo.nome, origem: 'baixado' }),
+      );
+      if (!this.parciais) return final;
+      await this.parciais.apagar(anexo.hash).catch((err) => console.warn('[app] parcial', err));
+      return (await this.arquivoLocal(anexo.hash))?.blob ?? final;
     })();
     this.baixando.set(anexo.hash, p);
     try {
@@ -985,6 +1002,20 @@ export class App extends EventTarget {
     return { uso: est.usage ?? null, cota: est.quota ?? null, persistente, arquivos };
   }
 
+  /** Lança se o navegador disser que não cabem mais `bytes` (sem a informação, deixa tentar). */
+  async garantirEspaco(bytes) {
+    if (!(bytes > 0)) return;
+    const est = await globalThis.navigator?.storage?.estimate?.().catch(() => null);
+    if (!est?.quota) return;
+    const livre = est.quota - (est.usage ?? 0);
+    if (bytes > livre) {
+      const mb = (n) => `${Math.ceil(n / 1024 / 1024)} MB`;
+      throw new Error(`Falta espaço neste aparelho: precisa de ${mb(bytes)} e há ${mb(Math.max(livre, 0))} livres`);
+    }
+    // Arquivos grandes: pede para o navegador não apagar os dados quando o disco apertar.
+    if (bytes > 100 * 1024 * 1024) this.pedirPersistencia()?.catch?.(() => {});
+  }
+
   /** Pede ao navegador para não apagar os dados do app quando faltar espaço. */
   async pedirPersistencia() {
     if (!globalThis.navigator?.storage?.persist) return null;
@@ -997,6 +1028,8 @@ export class App extends EventTarget {
    */
   async limparArquivosBaixados() {
     const n = await this.db.arquivos.filter((a) => a.origem === 'baixado').delete();
+    // Downloads interrompidos também (menos os que estão em andamento).
+    await this.parciais?.limpar(new Set(this.baixando.keys())).catch((err) => console.warn('[app] parciais', err));
     this.avisar();
     return n;
   }

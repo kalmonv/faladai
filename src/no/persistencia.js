@@ -11,6 +11,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 const DIARIO = 'banco.jsonl';
 const PASTA_ARQUIVOS = 'arquivos';
@@ -77,7 +79,8 @@ export async function espelharBanco(db, dir) {
     gravando = gravando.then(async () => {
       const destino = arquivo(hash);
       if (!fs.existsSync(destino)) {
-        fs.writeFileSync(`${destino}.tmp`, new Uint8Array(await blob.arrayBuffer()));
+        // Em partes: um anexo de 1 GB não passa inteiro pela memória.
+        await pipeline(Readable.fromWeb(blob.stream()), fs.createWriteStream(`${destino}.tmp`));
         fs.renameSync(`${destino}.tmp`, destino);
       }
       // Gravado: troca a cópia na memória pela do disco.

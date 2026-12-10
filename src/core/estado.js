@@ -8,7 +8,8 @@ const CANAL_ID_RE = /^[a-z0-9-]{1,32}$/;
 const MAX_NOME = 32;
 const MAX_TEXTO = 4000;
 export const MAX_ANEXOS = 10;
-export const MAX_ARQUIVO = 100 * 1024 * 1024; // 100 MiB por arquivo
+// 1 GiB por arquivo. Versões com limite de 100 MiB descartam a mensagem inteira com anexo maior.
+export const MAX_ARQUIVO = 1024 * 1024 * 1024;
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
 const TIPOS_CANAL = ['texto', 'voz'];
 const MIMES_FOTO = ['image/webp', 'image/png', 'image/jpeg'];

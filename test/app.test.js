@@ -245,7 +245,7 @@ describe('App com rede falsa', () => {
     const rede = new RedeFalsa();
     const ana = await pessoa(rede, 'Ana');
     const g = await ana.criarGrupo('Amigos');
-    const enorme = { name: 'grande.bin', size: 200 * 1024 * 1024, type: '' };
+    const enorme = { name: 'grande.bin', size: 2 * 1024 * 1024 * 1024, type: '' };
     await expect(ana.enviarComAnexos(g, 'geral', '', [enorme])).rejects.toThrow('limite');
   });
 

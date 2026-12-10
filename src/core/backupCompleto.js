@@ -29,6 +29,9 @@ const lerU32 = (b) => new DataView(b.buffer, b.byteOffset, 4).getUint32(0);
 const fatia = async (blob, ini, fim) => new Uint8Array(await blob.slice(ini, fim).arrayBuffer());
 const corrompido = () => new Error('Arquivo de backup corrompido ou incompleto');
 
+/** Maior anexo num backup com senha: cada registro é cifrado (AES-GCM) inteiro na memória. */
+export const MAX_REGISTRO_CIFRADO = 100 * 1024 * 1024;
+
 /**
  * Monta o arquivo. `arquivos` = [{ hash, nome, mime, origem, blob }].
  * Devolve um Blob pronto para download.
@@ -53,6 +56,7 @@ export async function gerarArquivoBackup({ identidade = null, grupos, arquivos =
   const partes = [MAGICO, u32(cabBytes.length), cabBytes];
   const registro = async (i, dados) => {
     if (!chave) return partes.push(u32(dados.size ?? dados.length), dados); // sem senha, o Blob entra direto
+    if (dados instanceof Blob && dados.size > MAX_REGISTRO_CIFRADO) throw new Error('Anexo grande demais para um backup com senha');
     const bytes = dados instanceof Blob ? new Uint8Array(await dados.arrayBuffer()) : dados;
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: u32(i) }, chave, bytes));

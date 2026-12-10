@@ -23,26 +23,33 @@
 //   { t: 'entradas', e: [...] }   — entradas do log
 //   { t: 'pedir-arquivo', hash }  — pede um anexo; resposta { ok } e, se ok, o arquivo chega via sendFile
 //
-// Arquivos chegam pelo evento 'file' do peerlink com name = hash do conteúdo.
+// Arquivos chegam pelo evento 'file' do peerlink com name = hash do conteúdo (versões antigas acham o
+// download por ele) e sha256 = o mesmo hash em hex. Quem baixa passa o hash da mensagem como expectedHash:
+// o peerlink calcula o SHA-256 em partes e recusa conteúdo diferente, mesmo que o remetente minta.
+// Com um armazém de parciais (parciais.js), o arquivo é gravado em disco enquanto chega e, se a conexão
+// cair, o próximo peer continua de onde parou.
 // Áudio chega pelo evento 'media' e é repassado como evento 'midia' desta sala.
 
 import Peerlink from 'peerlink';
 import { instalarOpus, ajustarEnvioAudio } from './opus.js';
 import { ajustarEnvioTela } from './video.js';
 import { faltantes, resumo, emLotes } from '../core/sync.js';
-import { aleatorio, utf8 } from '../core/bytes.js';
+import { aleatorio, utf8, hex, fromB64url } from '../core/bytes.js';
+import { MAX_NA_MEMORIA } from './parciais.js';
 import { verificar } from '../core/identidade.js';
 import { entradasVisiveis, filtrarRecebidas } from '../core/acesso.js';
 import { TRACKERS_PADRAO } from './rede.js';
 import { RTC_CONFIG } from './ice.js';
 
 const INTERVALO_RESSINC_MS = 30_000;
+const ESPERA_GRAVACAO_MS = 15_000; // quanto esperar o parcial fechar depois de uma falha, antes de tentar outro peer
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/; // também o formato de uma chave pública Ed25519
 const ABERTO = { completo: true, banido: false, restringir: false };
 export const STATUS = ['online', 'ausente', 'ocupado'];
 const CANAL_RE = /^[a-z0-9-]{1,32}$/;
 export const DIGITANDO_MS = 6000; // quanto vale um aviso de "digitando" (quem digita reenvia a cada ~3 s)
 const statusValido = (v) => (STATUS.includes(v) ? v : 'online');
+const hexDoHash = (hash) => hex(fromB64url(hash));
 
 /** Fingerprints DTLS das duas pontas (do SDP do RTCPeerConnection interno do peerlink; '' se indisponível). */
 function fingerprints(peer) {
@@ -95,6 +102,8 @@ export class Sala extends EventTarget {
    * @param {(autor: string) => Promise<object[]>} o.obterEntradas  entradas que este autor pode ver
    * @param {(lista: object[]) => Promise<void>} o.receber
    * @param {(hash: string) => Promise<{blob: Blob, mime: string}|null>} o.obterArquivo
+   * @param {object|null} [o.parciais]  onde gravar downloads em andamento (net/parciais.js ou no/parciais.js);
+   *   sem ele, o download vai para a memória, até MAX_NA_MEMORIA
    * @param {(ator: string, alvo: string) => boolean} [o.podeModerar]  quem pode tirar quem da voz
    * @param {(autor: string) => boolean} [o.soMembros]  se dado, só aceita quem passar (sala do segredo antigo,
    *   depois de revogar o convite: só quem já era membro)
@@ -109,7 +118,9 @@ export class Sala extends EventTarget {
     this.minhaVoz = { canal: null, camera: false, tela: false, semMic: false, mudo: false, surdo: false };
     this.status = statusValido(o.status);
     this.digitando = new Map(); // peerId -> { autor, canal, ate (ms), timer }
-    this.downloads = new Map(); // hash -> { resolve, reject, aoProgresso }
+    this.downloads = new Map(); // hash -> { resolve, reject, tamanho, aoProgresso, sha256, gravacao }
+    this.parciais ??= null;
+    this.confereHash = true; // baixarArquivo só devolve conteúdo com o SHA-256 conferido
     this.pl = null;
     this.timer = null;
     this.trackersOk = new Set(); // trackers que já responderam
@@ -359,33 +370,66 @@ export class Sala extends EventTarget {
   async servirArquivo(peer, msg, hash) {
     const arq = HASH_RE.test(hash ?? '') ? await this.obterArquivo(hash) : null;
     msg.reply({ ok: !!arq }).catch(() => {});
-    if (arq) this.pl.sendFile(peer, arq.blob, { name: hash, mime: arq.mime, size: arq.blob.size });
+    if (!arq) return;
+    const tx = this.pl.sendFile(peer, arq.blob, { name: hash, mime: arq.mime, size: arq.blob.size, sha256: hexDoHash(hash) });
+    tx?.promise?.catch((err) => console.debug('[sala] envio de arquivo falhou', err.code ?? err.message));
   }
 
   async tratarArquivo(oferta) {
     const pendente = this.downloads.get(oferta.name);
-    if (!pendente || (pendente.tamanho != null && oferta.size !== pendente.tamanho)) {
+    if (!pendente || pendente.gravacao || (pendente.tamanho != null && oferta.size !== pendente.tamanho)) {
       return oferta.reject('nao-pedido');
     }
-    const entrada = await oferta.accept();
-    entrada.on('progress', (p) => pendente.aoProgresso?.(p.received, p.total ?? pendente.tamanho));
+    if (oferta.sha256 && oferta.sha256 !== pendente.sha256) {
+      oferta.reject('hash-diferente');
+      return pendente.reject(new Error('O peer ofereceu um arquivo diferente'));
+    }
+    pendente.gravacao = this.receberArquivo(oferta, pendente);
     try {
-      pendente.resolve(await entrada.blob());
+      pendente.resolve(await pendente.gravacao);
     } catch (err) {
       pendente.reject(err);
     }
   }
 
+  /** Aceita a oferta conferindo o hash; grava no armazém de parciais (retomando, se der) ou na memória. */
+  async receberArquivo(oferta, pendente) {
+    const { parciais, sha256 } = pendente;
+    const acompanhar = (entrada) => entrada.on('progress', (p) => pendente.aoProgresso?.(p.received, p.total ?? pendente.tamanho));
+    if (!parciais) {
+      const entrada = await oferta.accept({ expectedHash: sha256 });
+      acompanhar(entrada);
+      return entrada.blob();
+    }
+    const parcial = await parciais.abrir(oferta.name);
+    const retomar = oferta.resumable && oferta.size != null && parcial.offset > 0 && parcial.offset < oferta.size;
+    const entrada = await oferta.accept({ expectedHash: sha256, ...(retomar && { offset: parcial.offset, prefix: parcial.prefixo }) });
+    acompanhar(entrada);
+    // keepPartial: numa queda o que chegou fica no disco para o próximo peer continuar; num hash errado
+    // o peerlink descarta o que foi gravado nesta tentativa (o início, de antes, é apagado em baixarArquivo).
+    await entrada.saveTo(parcial.destino, { keepPartial: true });
+    return parciais.arquivo(oferta.name, oferta.mime);
+  }
+
   /**
-   * Baixa um anexo de algum peer online (um de cada vez, até alguém ter).
-   * Não confere o conteúdo: quem chama deve verificar o hash.
+   * Baixa um anexo de algum peer online (um de cada vez, até alguém ter). O conteúdo devolvido já teve o
+   * SHA-256 conferido contra `hash`. Com armazém de parciais, o Blob é apoiado no arquivo em disco, que
+   * continua lá até quem chamou guardá-lo e chamar parciais.apagar(hash).
    */
   async baixarArquivo(hash, { tamanho = null, aoProgresso } = {}) {
     if (!this.pl) throw new Error('Sala desconectada');
     if (this.downloads.has(hash)) throw new Error('Download já em andamento');
+    const parciais = this.parciais;
+    if (!parciais && tamanho > MAX_NA_MEMORIA) {
+      throw new Error(`Este navegador só baixa anexos de até ${MAX_NA_MEMORIA / 1024 / 1024} MB (atualize-o para baixar maiores)`);
+    }
+    const sha256 = hexDoHash(hash);
+    let hashErrado = false;
     try {
       for (const peer of [...this.pl.peers.values()].filter((p) => this.auth.get(p.id)?.completo)) {
-        const chegada = new Promise((resolve, reject) => this.downloads.set(hash, { resolve, reject, tamanho, aoProgresso }));
+        const pendente = { tamanho, aoProgresso, sha256, parciais, gravacao: null };
+        const chegada = new Promise((resolve, reject) => Object.assign(pendente, { resolve, reject }));
+        this.downloads.set(hash, pendente);
         let resp;
         try {
           [, resp] = await this.pl.send(peer, { t: 'pedir-arquivo', hash }, { awaitReply: true });
@@ -397,10 +441,18 @@ export class Sala extends EventTarget {
         try {
           return await Promise.race([chegada, queda]);
         } catch (err) {
-          console.debug('[sala] download falhou com um peer', err.message);
+          console.debug('[sala] download falhou com um peer', err.code ?? err.message);
+          // Antes de pedir a outro peer, a gravação desta tentativa precisa ter terminado (fechado o parcial).
+          this.downloads.delete(hash);
+          if (pendente.gravacao) await Promise.race([pendente.gravacao.catch(() => {}), new Promise((r) => setTimeout(r, ESPERA_GRAVACAO_MS))]);
+          if (err.code === 'HASH_MISMATCH') {
+            // Numa retomada não dá para saber se o erro veio do início (de outro peer) ou do resto: recomeça do zero.
+            hashErrado = true;
+            await parciais?.apagar(hash).catch(() => {});
+          }
         }
       }
-      throw new Error('Nenhum peer online tem este arquivo');
+      throw new Error(hashErrado ? 'Arquivo recebido não confere com o original' : 'Nenhum peer online tem este arquivo');
     } finally {
       this.downloads.delete(hash);
     }

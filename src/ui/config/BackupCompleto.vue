@@ -2,7 +2,7 @@
 // Gera o arquivo .faladai: identidade, grupos escolhidos (convite + histórico) e anexos.
 import { onMounted, reactive, ref, watch } from 'vue';
 import { usarApp } from '../contexto.js';
-import { EXTENSAO } from '../../core/backupCompleto.js';
+import { EXTENSAO, MAX_REGISTRO_CIFRADO } from '../../core/backupCompleto.js';
 import { baixarBlob, tamanhoLegivel } from '../util.js';
 import { nomeArquivo } from './nomeArquivo.js';
 import Bloco from '../comum/Bloco.vue';
@@ -18,7 +18,7 @@ const { app } = usarApp();
 const grupos = ref(null); // null = carregando
 const erro = ref(null);
 const escolha = reactive({ identidade: true, grupos: {}, anexos: 'enviados' });
-const tamanho = ref(null); // { bytes, n }
+const tamanho = ref(null); // { bytes, n, foraPorTamanho }
 const senha1 = ref('');
 const senha2 = ref('');
 const gerando = ref(false);
@@ -38,14 +38,14 @@ const escolhidos = () => Object.keys(escolha.grupos).filter((id) => escolha.grup
 // Recalcula o tamanho a cada mudança; ignora respostas de cálculos já superados.
 let pedido = 0;
 watch(
-  () => [grupos.value, escolhidos().join(), escolha.anexos],
+  () => [grupos.value, escolhidos().join(), escolha.anexos, !!senha1.value],
   async () => {
     if (!grupos.value) return;
     const meu = ++pedido;
     const ids = escolhidos();
     const log = grupos.value.filter((g) => ids.includes(g.id)).reduce((t, g) => t + g.bytes, 0);
-    const an = await app.tamanhoAnexosBackup(ids, escolha.anexos);
-    if (meu === pedido) tamanho.value = { bytes: log + an.bytes, n: an.n };
+    const an = await app.tamanhoAnexosBackup(ids, escolha.anexos, { cifrado: !!senha1.value });
+    if (meu === pedido) tamanho.value = { bytes: log + an.bytes, n: an.n, foraPorTamanho: an.foraPorTamanho ?? 0 };
   },
 );
 
@@ -97,6 +97,9 @@ async function gerar() {
       </label>
       <p v-if="tamanho" class="ajuda">
         Tamanho aproximado: {{ tamanhoLegivel(tamanho.bytes) }}{{ escolha.anexos === 'nenhum' ? '' : ` (${tamanho.n} anexo(s))` }}.
+      </p>
+      <p v-if="tamanho?.foraPorTamanho" class="aviso">
+        Com senha, {{ tamanho.foraPorTamanho }} anexo(s) acima de {{ tamanhoLegivel(MAX_REGISTRO_CIFRADO) }} fica(m) fora do backup.
       </p>
       <form class="flex flex-col gap-2" @submit.prevent="gerar">
         <input v-model="senha1" type="password" class="campo" placeholder="Senha (recomendado)" autocomplete="new-password" />

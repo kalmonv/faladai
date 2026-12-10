@@ -11,6 +11,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@noble/hashes": "^2.5.0",
     "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "denoise-voice-clarity": "^0.2.2",
     "dexie": "^4.4.7",

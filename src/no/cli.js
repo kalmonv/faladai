@@ -16,6 +16,7 @@ import 'fake-indexeddb/auto';
 import path from 'node:path';
 import { App } from '../app/app.js';
 import { espelharBanco } from './persistencia.js';
+import { criarParciaisDisco } from './parciais.js';
 import { No } from './no.js';
 
 const SITUACAO_MS = 5 * 60_000;
@@ -65,6 +66,8 @@ async function principal() {
   const dados = path.resolve(o.dados);
   const app = new App({ perfil: 'no', ehNo: true });
   const banco = await espelharBanco(app.db, dados);
+  // Downloads em andamento vão direto para o disco (e retomam de onde pararam se o peer cair).
+  app.parciais = criarParciaisDisco(path.join(dados, 'parciais'), { esperar: () => banco.ocioso() });
   await app.iniciar();
   if (!app.temIdentidade) {
     await app.criarIdentidade(o.nome);

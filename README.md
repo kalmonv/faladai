@@ -69,8 +69,9 @@ Cada `?perfil=` tem identidade e banco próprios:
   canais também (botões ☰/👥 no cabeçalho ou deslizar o dedo). Em tela de toque, tocar numa mensagem mostra
   as ações, Enter quebra a linha e há botão de enviar (variante `toque:` em `src/ui/estilo.css`).
 - **Anexos**: a mensagem leva só `{ hash, nome, tamanho, mime }`; o conteúdo fica no IndexedDB e é pedido a
-  qualquer peer online que o tenha (`sendFile`), conferido pelo SHA-256 antes de salvar. Até 10 arquivos de 100 MB por mensagem;
-  imagens/áudio/vídeo até 25 MB baixam sozinhos.
+  qualquer peer online que o tenha (`sendFile`), conferido pelo SHA-256 enquanto chega. Até 10 arquivos de 1 GB por mensagem;
+  imagens/áudio/vídeo até 25 MB baixam sozinhos. O download é gravado em disco (OPFS) e retoma com outro peer
+  se a conexão cair; nada passa inteiro pela memória. Ver [docs/banco_dados.md](docs/banco_dados.md#anexos).
 - **Voz**: canais `tipo: 'voz'`. Quem está em cada canal é presença efêmera da sala (fora do log); cada participante
   envia o microfone para os demais (`sendMedia`) — `src/app/voz.js`.
   - *Opus* (`src/net/opus.js`): cada lado ajusta o próprio SDP para receber com DTX (silêncio quase não gasta
