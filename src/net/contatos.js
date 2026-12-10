@@ -48,6 +48,8 @@ export class CanalContato {
     this.peers = new Map();
     this.ouvintes = new Map(); // evento -> Set<fn>
     this.fechado = false;
+    this.iniciado = false;
+    this.pendentes = []; // [peer, msg] recebidas antes de start()
   }
 
   on(evento, fn) {
@@ -63,6 +65,14 @@ export class CanalContato {
 
   emitir(evento, ...args) {
     if (this.fechado) return;
+    if (!this.iniciado) {
+      // A Sala ainda não chamou start() (ela é criada logo depois do canal e só então escuta).
+      // Mensagens esperam aqui: perder o desafio dela deixaria a prova de identidade pela metade,
+      // e a conversa nunca sincronizaria. Conexões são reentregues por start(); arquivos são recusados.
+      if (evento === 'msg') this.pendentes.push(args);
+      else if (evento === 'file') args[1]?.reject?.('not-ready');
+      return;
+    }
     for (const fn of this.ouvintes.get(evento) ?? []) {
       try {
         fn(...args);
@@ -75,8 +85,14 @@ export class CanalContato {
   /** A Sala chama start(): entrega as conexões que já existem e os trackers que já responderam. */
   async start() {
     await null;
+    if (this.fechado || this.iniciado) return;
+    this.iniciado = true;
     for (const url of this.rede.trackersOk) this.emitir('trackerconnect', url);
     for (const peer of this.peers.values()) this.emitir('peerconnect', peer);
+    // Depois do peerconnect: a Sala precisa conhecer a conexão antes de tratar o que veio por ela.
+    const pendentes = this.pendentes;
+    this.pendentes = [];
+    for (const [peer, msg] of pendentes) if (this.peers.has(peer.id)) this.emitir('msg', peer, msg);
   }
 
   send(peer, data, opts) {

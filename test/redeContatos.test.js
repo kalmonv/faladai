@@ -2,6 +2,8 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { RedeContatos } from '../src/net/contatos.js';
+import { Sala } from '../src/net/sala.js';
+import { criarEntrada } from '../src/core/entrada.js';
 import { gerarChaves, carregarChaves, assinar } from '../src/core/identidade.js';
 import { b64url } from '../src/core/bytes.js';
 
@@ -130,12 +132,14 @@ describe('RedeContatos', () => {
     const conexoes = [];
     canalAna.on('msg', (peer, msg) => recebidas.push(msg.data));
     canalAna.on('peerconnect', (peer) => conexoes.push(peer.id));
+    await canalAna.start();
 
     await bia.rede.discar(ana.pub, ana.segredo);
     await esperar();
     // Bia já liberou a Ana e a Sala dela mandou o desafio; a Ana ainda não aceitou.
     bia.rede.liberar(ana.pub);
     const canalBia = bia.rede.canal(ana.pub);
+    await canalBia.start();
     const [peerBia] = canalBia.peers.values();
     await canalBia.send(peerBia, { t: 'desafio', n: 'abc' });
     await esperar();
@@ -197,5 +201,45 @@ describe('RedeContatos', () => {
     await ana.rede.definirSegredo('novo-segredo');
     expect(await bia.rede.discar(ana.pub, ana.segredo)).toBe(false);
     expect(await bia.rede.discar(ana.pub, 'novo-segredo')).toBe(true);
+  });
+
+  it('Sala de verdade sobre o canal: o desafio mandado antes de o outro lado criar a sala não se perde', async () => {
+    const central = new Central();
+    const ana = await pessoa(central);
+    const bia = await pessoa(central);
+    await bia.rede.discar(ana.pub, ana.segredo);
+    await esperar();
+    ana.rede.liberar(bia.pub);
+    bia.rede.liberar(ana.pub);
+
+    const genesis = await criarEntrada(ana.chave, {
+      grupo: null, seq: 1, hlc: '0000000000001:0000', tipo: 'grupo.criar', dados: { nome: 'conversa', nonce: 'n', aprovacao: true },
+    });
+    const sala = (quem, entradas, recebidas) =>
+      new Sala({
+        grupo: genesis.id, secret: genesis.id, eu: quem.pub,
+        assinar: async (bytes) => b64url(await assinar(quem.chave.privateKey, bytes)),
+        obterEntradas: async () => entradas,
+        receber: async (lista) => recebidas.push(...lista),
+        obterArquivo: async () => null,
+        transporte: quem.rede.canal(quem === ana ? bia.pub : ana.pub),
+      });
+
+    // Ana (quem criou a conversa) começa primeiro: o desafio dela chega à Bia antes de existir a sala da Bia.
+    const salaAna = sala(ana, [genesis], []);
+    await salaAna.iniciar();
+    await esperar();
+    const recebidasBia = [];
+    const salaBia = sala(bia, [], recebidasBia);
+    await salaBia.iniciar();
+    await esperar();
+    await esperar();
+
+    const autores = (s) => [...s.auth.values()].map((a) => a.autor);
+    expect(autores(salaAna)).toEqual([bia.pub]);
+    expect(autores(salaBia)).toEqual([ana.pub]);
+    expect(recebidasBia.map((e) => e.id)).toContain(genesis.id);
+    salaAna.destruir();
+    salaBia.destruir();
   });
 });
