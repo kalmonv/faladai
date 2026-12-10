@@ -22,6 +22,7 @@ import { criarParciaisOPFS } from '../net/parciais.js';
 import { opcoesRede } from '../net/rede.js';
 import { Config } from './config.js';
 import { Voz } from './voz.js';
+import { Contatos } from './contatos.js';
 
 /** Lança se a chave privada for inválida ou não corresponder à pública. */
 async function conferirParDeChaves(pub, priv) {
@@ -56,8 +57,12 @@ export class App extends EventTarget {
    * @param {object|null} [o.parciais]  onde gravar downloads em andamento (padrão: OPFS, se o navegador grava
    *   nele; o nó troca pelo disco antes de iniciar()). null = na memória, até 100 MB.
    */
-  constructor({ perfil = 'principal', criarSala = (o) => new Sala(o), ehNo = false, opcoesSala = {}, parciais = criarParciaisOPFS(perfil) } = {}) {
+  constructor({
+    perfil = 'principal', criarSala = (o) => new Sala(o), ehNo = false, opcoesSala = {}, parciais = criarParciaisOPFS(perfil), criarRedeContatos,
+  } = {}) {
     super();
+    this.criarRedeContatos = criarRedeContatos; // para testes (padrão: net/contatos.js)
+    this.contatos = null; // conversas diretas (fora do nó sempre ligado)
     this.perfil = perfil;
     this.parciais = parciais;
     this.ehNo = ehNo;
@@ -115,8 +120,25 @@ export class App extends EventTarget {
     this.chaves = await carregarChaves({ pub, priv });
     this.privAberta = priv; // para backups e para trocar a senha (só na memória)
     this.bloqueado = null;
+    // Contatos antes dos grupos: a sala de uma conversa direta usa a conexão do contato.
+    await this.carregarContatos();
     for (const g of await this.db.grupos.toArray()) await this.abrirGrupo(g);
+    this.contatos?.iniciar().catch((err) => console.warn('[app] contatos', err));
     this.avisar();
+  }
+
+  /** Monta os contatos (conversas diretas), menos no nó sempre ligado. Conectar é com contatos.iniciar(). */
+  async carregarContatos() {
+    if (this.ehNo || this.contatos) return;
+    const contatos = new Contatos(this, this.criarRedeContatos ? { criarRede: this.criarRedeContatos } : {});
+    contatos.addEventListener('mudou', () => this.avisar());
+    await contatos.carregar();
+    this.contatos = contatos;
+  }
+
+  /** Assina com a chave local (base64url). */
+  async assinarTexto(bytes) {
+    return b64url(await assinar(this.chaves.privateKey, bytes));
   }
 
   get temIdentidade() {
@@ -151,6 +173,8 @@ export class App extends EventTarget {
   /** Apaga este perfil inteiro do aparelho (identidade, grupos, anexos). O app precisa ser recarregado. */
   async apagarPerfil() {
     await this.voz.sair();
+    this.contatos?.destruir();
+    this.contatos = null;
     for (const g of this.grupos.values()) this.desconectar(g);
     this.grupos.clear();
     await this.db.delete();
@@ -175,6 +199,8 @@ export class App extends EventTarget {
     this.chaves = await carregarChaves(reg);
     this.privAberta = reg.priv;
     this.nome = nome;
+    await this.carregarContatos();
+    this.contatos?.iniciar().catch((err) => console.warn('[app] contatos', err));
     this.avisar();
   }
 
@@ -224,7 +250,8 @@ export class App extends EventTarget {
   async exportarIdentidade(senha = '') {
     const reg = await this.identidadeParaBackup();
     if (!reg) throw new Error('Este perfil ainda não tem identidade');
-    const grupos = await this.db.grupos.toArray();
+    // Conversas diretas ficam fora: dependem dos contatos, que não vão no backup.
+    const grupos = (await this.db.grupos.toArray()).filter((g) => !g.dm);
     return exportarBackup({ pub: reg.pub, priv: reg.priv, nome: reg.nome, grupos }, senha);
   }
 
@@ -246,9 +273,18 @@ export class App extends EventTarget {
     await this.voz.sair();
     for (const g of this.grupos.values()) this.desconectar(g);
     this.grupos.clear();
+    this.contatos?.destruir();
+    this.contatos = null;
 
-    await this.db.transaction('rw', this.db.identidade, this.db.grupos, async () => {
+    await this.db.transaction('rw', this.db.identidade, this.db.grupos, this.db.contatos, this.db.entradas, async () => {
       await this.db.identidade.put({ id: 'eu', pub, priv, nome: nome ?? this.nome });
+      // Contatos e conversas diretas são da identidade anterior.
+      await this.db.contatos.clear();
+      for (const g of await this.db.grupos.toArray()) {
+        if (!g.dm) continue;
+        await this.db.grupos.delete(g.id);
+        await this.db.entradas.where('g').equals(g.id).delete();
+      }
       for (const g of await this.db.grupos.toArray()) await this.db.grupos.update(g.id, { precisaSync: true });
       for (const { id, secret } of grupos) {
         if (!(await this.db.grupos.get(id))) await this.db.grupos.put({ id, secret, entrouEm: Date.now(), precisaSync: true });
@@ -284,7 +320,7 @@ export class App extends EventTarget {
 
   /** Dados para a tela de backup: grupos (com tamanho do log) e quanto pesam os anexos. */
   async resumoParaBackup() {
-    const grupos = [...this.grupos.values()].map((g) => ({
+    const grupos = [...this.grupos.values()].filter((g) => !g.dm).map((g) => ({
       id: g.id,
       nome: g.estado.nome,
       entradas: g.entradas.length,
@@ -306,7 +342,7 @@ export class App extends EventTarget {
    * Sem senha, quem tiver o arquivo lê suas conversas (e, com a identidade, vira você).
    */
   async exportarBackupCompleto({ identidade = true, grupos, anexos = 'enviados', senha = '' } = {}, opcoes) {
-    const ids = (grupos ?? [...this.grupos.keys()]).filter((id) => this.grupos.has(id));
+    const ids = (grupos ?? [...this.grupos.keys()]).filter((id) => this.grupos.has(id) && !this.grupos.get(id).dm);
     const reg = identidade ? await this.identidadeParaBackup() : null;
     const lista = await Promise.all(
       ids.map(async (id) => ({ id, secret: this.grupos.get(id).secret, entradas: await entradasDoGrupo(this.db, id) })),
@@ -428,10 +464,11 @@ export class App extends EventTarget {
    */
   convite(grupoId) {
     const g = this.grupos.get(grupoId);
-    return g ? `${g.id}.${g.secret}` : null;
+    return g && !g.dm ? `${g.id}.${g.secret}` : null;
   }
 
   async entrarPorConvite(texto) {
+    if (/contato[=:]/.test(texto)) throw new Error('Isso é um cartão de contato: use "Adicionar contato"');
     const m = /([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})/.exec(texto);
     if (!m) throw new Error('Convite inválido');
     const [, id, secret] = m;
@@ -458,7 +495,7 @@ export class App extends EventTarget {
     this.avisar();
   }
 
-  async abrirGrupo({ id, secret, precisaSync = false, entrouEm = 0, secretAntigo = null }) {
+  async abrirGrupo({ id, secret, precisaSync = false, entrouEm = 0, secretAntigo = null, dm = null }) {
     const entradas = await entradasDoGrupo(this.db, id);
     for (const e of entradas) this.relogio.observar(e.hlc);
     // Fotografia do estado (grupos grandes): só aplica o que chegou depois dela, sem reprocessar o log.
@@ -469,6 +506,7 @@ export class App extends EventTarget {
       meuStatus: null, precisaSync, seqRemoto: 0, resumosDe: new Set(), entrouEm, fotoTotal: resto ? foto.estado.total : 0,
       secretAntigo, // { secret, ate (ms) }: depois de revogar o convite, o segredo anterior vale um tempo, só para membros
       salaAntiga: null,
+      dm, // conversa direta: chave pública do contato (null num grupo)
     };
     this.grupos.set(id, g);
     this.recalcular(g, resto);
@@ -481,6 +519,11 @@ export class App extends EventTarget {
    * entra por ela, recebe o segredo novo pelo log e troca de sala.
    */
   conectar(g) {
+    if (g.dm) {
+      // Conversa direta: a sala roda sobre a conexão do contato (sem nó sempre ligado, sem contatos).
+      if (this.contatos) g.sala = this.novaSala(g, g.secret, { transporte: this.contatos.rede.canal(g.dm) });
+      return;
+    }
     g.sala = this.novaSala(g, g.secret);
     const antigo = g.secretAntigo;
     if (antigo && antigo.ate > Date.now() && antigo.secret !== g.secret) {
@@ -531,6 +574,7 @@ export class App extends EventTarget {
    */
   async revogarConvite(grupoId) {
     const g = this.grupos.get(grupoId);
+    if (g?.dm) throw new Error('Conversas diretas não têm convite');
     if (!g || !ehAdmin(g.estado, this.eu)) throw new Error('Só admins revogam o convite');
     await this.publicar(grupoId, 'grupo.convite', { segredo: aleatorio(32) });
     await this.ocioso();
@@ -552,10 +596,9 @@ export class App extends EventTarget {
   /** Recria todas as salas (após mudar trackers/ICE). Sai da voz, se estiver. */
   async reconectar() {
     await this.voz.sair();
-    for (const g of this.grupos.values()) {
-      this.desconectar(g);
-      this.conectar(g);
-    }
+    for (const g of this.grupos.values()) this.desconectar(g);
+    await this.contatos?.reiniciarRede().catch((err) => console.warn('[app] contatos', err));
+    for (const g of this.grupos.values()) this.conectar(g);
     this.avisar();
   }
 
@@ -648,7 +691,8 @@ export class App extends EventTarget {
       if (Date.now() - lerHlc(e.hlc).ms > 2 * 60_000) continue;
       const m = g.estado.msgPorId.get(e.id);
       if (!m || m.apagado) continue;
-      const mencao = mencionaA(m, this.eu, m.respondeA ? g.estado.msgPorId.get(m.respondeA) : null);
+      // Numa conversa direta, toda mensagem é para mim.
+      const mencao = !!g.dm || mencionaA(m, this.eu, m.respondeA ? g.estado.msgPorId.get(m.respondeA) : null);
       this.dispatchEvent(new CustomEvent('mensagem', { detail: { grupo: g.id, m, mencao } }));
     }
   }
@@ -667,7 +711,7 @@ export class App extends EventTarget {
     if (s.pronto && !g.precisaSync) {
       // Grupo com aprovação em que nunca pedi para entrar: pede automaticamente.
       // (Se o pedido foi recusado, pedir de novo é uma escolha: pedirEntrada.)
-      if (g.meuStatus === null && s.aprovacao && !g.pedidoEnviado && !s.membros.get(this.eu)?.pedidoEm) {
+      if (!g.dm && g.meuStatus === null && s.aprovacao && !g.pedidoEnviado && !s.membros.get(this.eu)?.pedidoEm) {
         g.pedidoEnviado = true;
         this.emSegundoPlano(() => this.pedirEntrada(g.id));
       }
@@ -862,7 +906,7 @@ export class App extends EventTarget {
         const m = msgs[i];
         if (m.apagado || m.autor === this.eu) continue;
         n++;
-        if (mencionaA(m, this.eu, m.respondeA ? est.msgPorId.get(m.respondeA) : null)) mencoes++;
+        if (g.dm || mencionaA(m, this.eu, m.respondeA ? est.msgPorId.get(m.respondeA) : null)) mencoes++;
       }
       if (n) r.canais.set(canal.id, { n, mencoes });
       r.total += n;
@@ -1173,8 +1217,11 @@ export class App extends EventTarget {
   // ---------- consultas para a interface ----------
 
   listaGrupos() {
-    return [...this.grupos.values()].map((g) => ({
+    return [...this.grupos.values()].filter((g) => this.conversaValida(g)).map((g) => ({
       id: g.id,
+      dm: g.dm, // conversa direta: chave pública do contato
+      nome: g.dm ? this.nomeContato(g.dm, g.estado) : g.estado.nome,
+      contatoConectado: g.dm ? !!this.contatos?.conectado(g.dm) : false,
       estado: g.estado,
       conectados: g.sala?.conectados ?? 0,
       online: g.sala?.online ?? new Set(),
@@ -1188,12 +1235,57 @@ export class App extends EventTarget {
     return this.listaGrupos().find((g) => g.id === id) ?? null;
   }
 
+  /** Conversa direta só vale se foi criada por um dos dois (o log diz quem criou). */
+  conversaValida(g) {
+    if (!g.dm || !g.estado.pronto) return true;
+    return g.estado.dono === this.eu || g.estado.dono === g.dm;
+  }
+
+  /** Nome de um contato: o apelido publicado na conversa, o do pedido de contato, ou a chave curta. */
+  nomeContato(pub, estado = null) {
+    return (estado?.pronto && estado.membros.get(pub)?.nome) || this.contatos?.registro(pub)?.nome || curta(pub);
+  }
+
+  // ---------- conversas diretas ----------
+
+  /**
+   * Cria a conversa direta com um contato aceito: um grupo de 2, com aprovação (ninguém mais entra),
+   * o contato como admin (aceito) e um canal de texto e outro de voz. Devolve o id.
+   */
+  async criarConversa(pub) {
+    const genesis = await criarEntrada(this.chaves, {
+      grupo: null, seq: 1, hlc: this.relogio.agora(), tipo: 'grupo.criar',
+      dados: { nome: 'conversa', nonce: aleatorio(16), aprovacao: true, dm: pub },
+    });
+    const id = genesis.id;
+    await inserirEntradas(this.db, id, [genesis]);
+    const g = { id, secret: id, entrouEm: Date.now(), dm: pub }; // secret não é usado: o tráfego vai pela conexão do contato
+    await this.db.grupos.put(g);
+    await this.abrirGrupo(g);
+    await this.publicar(id, 'membro.cargo', { chave: pub, cargo: 'admin' });
+    await this.publicar(id, 'canal.criar', { id: 'conversa', nome: 'conversa' });
+    await this.publicar(id, 'canal.criar', { id: 'chamada', nome: 'Chamada', tipo: 'voz' });
+    this.avisar();
+    return id;
+  }
+
+  /** O contato criou a conversa: guarda e conecta (o log chega pela conexão dele). Devolve o id ou null. */
+  async entrarConversa(id, pub) {
+    const existente = this.grupos.get(id);
+    if (existente) return existente.dm === pub ? id : null; // não deixa um contato "virar" um grupo meu
+    const g = { id, secret: id, entrouEm: Date.now(), dm: pub }; // secret não é usado: o tráfego vai pela conexão do contato
+    await this.db.grupos.put(g);
+    await this.abrirGrupo(g);
+    this.avisar();
+    return id;
+  }
+
   /** Diagnóstico de conexão de todos os grupos (para a tela de configurações). */
   async diagnostico() {
     return Promise.all(
       [...this.grupos.values()].map(async (g) => ({
         id: g.id,
-        nome: g.estado.nome,
+        nome: g.dm ? `Conversa com ${this.nomeContato(g.dm, g.estado)}` : g.estado.nome,
         trackersOk: g.sala?.trackersOk?.size ?? 0,
         trackersTotal: g.sala?.trackers?.length ?? 0,
         peers: (await g.sala?.diagnostico?.()) ?? [],

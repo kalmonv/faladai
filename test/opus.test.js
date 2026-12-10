@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ajustarSdpOpus, instalarOpus, ajustarEnvioAudio, OPUS_FMTP } from '../src/net/opus.js';
+import { ajustarSdpOpus, ajustarEnvioAudio, OPUS_FMTP } from '../src/net/opus.js';
 
 const SDP = [
   'v=0',
@@ -63,22 +63,6 @@ describe('ajustarSdpOpus', () => {
     expect(l).toContain('usedtx=1');
     expect(l).not.toContain('stereo=1');
     expect(Object.keys(OPUS_FMTP).every((k) => l.includes(`${k}=`))).toBe(true);
-  });
-});
-
-describe('instalarOpus', () => {
-  it('encadeia com o sdpTransform existente, uma vez só', () => {
-    const sp = { sdpTransform: (s) => s.replace('s=-', 's=x') };
-    expect(instalarOpus({ peer: sp })).toBe(true);
-    expect(instalarOpus({ peer: sp })).toBe(false);
-    const novo = sp.sdpTransform(SDP);
-    expect(novo).toContain('s=x');
-    expect(novo).toContain('usedtx=1');
-  });
-
-  it('não faz nada se o peerlink não expuser o simple-peer', () => {
-    expect(instalarOpus({})).toBe(false);
-    expect(instalarOpus(null)).toBe(false);
   });
 });
 

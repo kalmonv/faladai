@@ -83,8 +83,10 @@ export function iniciarNotificacoes(app) {
     const nome = (pub) => (estado && nomeDe(estado, pub)) ?? curta(pub);
     const canal = estado?.canais.get(m.canal)?.nome ?? m.canal;
     const corpo = textoSimples(m.texto, nome) || (m.anexos.length ? `📎 ${m.anexos.map((a) => a.nome).join(', ')}` : '');
+    // Conversa direta: só o nome de quem mandou.
+    const titulo = app.grupos.get(grupo)?.dm ? nome(m.autor) : `${nome(m.autor)} (#${canal}, ${estado?.nome ?? 'grupo'})`;
     mostrarNotificacao(
-      `${nome(m.autor)} (#${canal}, ${estado?.nome ?? 'grupo'})`,
+      titulo,
       corpo.length > 160 ? `${corpo.slice(0, 157)}…` : corpo,
       `${grupo}:${m.canal}`,
       () => irParaMensagem(grupo, m.canal, m.id),

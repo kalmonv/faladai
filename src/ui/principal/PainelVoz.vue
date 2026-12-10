@@ -158,7 +158,7 @@ const botao = (ligado, alerta = false) => [
 
 <template>
   <!-- Cartão da voz conectada, acima do cartão "eu" na coluna de canais. -->
-  <div class="bloco-sutil mx-1.5 mb-1.5 p-2.5 md:mx-0">
+  <div class="bloco-sutil mx-1.5 mb-1.5 p-2.5 md:mx-1">
     <div class="flex items-center justify-between gap-2">
       <div class="min-w-0">
         <div class="flex items-center gap-1.5 text-sm font-semibold text-sucesso">
@@ -254,7 +254,8 @@ const botao = (ligado, alerta = false) => [
       <button type="button" :class="botao(v.supressao, v.falhou)" :title="v.tituloSupressao" @click="alternarSupressao">
         <span :class="v.falhou ? 'icon-[lucide--triangle-alert]' : 'icon-[lucide--audio-lines]'"></span> Ruído
       </button>
-      <div ref="raizEfeito" class="relative flex flex-1">
+      <!-- Sem "relative": o menu ocupa a linha inteira de botões (ancorado no botão "Voz", saía pela esquerda da coluna e era cortado). -->
+      <div ref="raizEfeito" class="flex flex-1">
         <button
           type="button"
           :class="botao(efeito.ligado, efeito.falhou)"
@@ -267,7 +268,7 @@ const botao = (ligado, alerta = false) => [
         </button>
         <div
           v-if="menuEfeito"
-          class="popup absolute right-0 bottom-full z-20 mb-1.5 w-56"
+          class="popup absolute right-0 bottom-full left-0 z-20 mb-1.5"
           role="menu"
           aria-label="Efeito de voz"
         >

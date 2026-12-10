@@ -35,6 +35,12 @@ watchEffect(() => {
 
 // Trocou de grupo: a gaveta de membros (do grupo anterior) fecha.
 watch(() => nav.grupo, () => (paineis.direito = false));
+// Abriu uma conversa direta com o contato desconectado: disca agora, sem esperar o próximo agendamento.
+watch(
+  () => g.value?.dm,
+  (dm) => dm && app.contatos?.discarAgora(dm),
+  { immediate: true },
+);
 // A tela cresceu: o que era gaveta virou coluna fixa.
 watch(() => tela.md, (md) => md && (paineis.esquerdo = false));
 watch(() => tela.lg, (lg) => lg && (paineis.direito = false));
@@ -72,7 +78,7 @@ function aoSoltar(ev) {
 <template>
   <!-- Organização estilo Arc: barra lateral e membros direto sobre o "vidro da janela" (sem caixa);
        só o chat é cartão. No celular, o chat ocupa a tela e as colunas viram gavetas de vidro. -->
-  <div class="relative flex h-full overflow-hidden md:gap-2 md:py-2 md:pr-2 md:pl-2.5" @touchstart.passive="aoTocar" @touchend.passive="aoSoltar">
+  <div class="relative flex h-full overflow-hidden md:gap-2 md:py-2 md:pr-2 md:pl-1.5" @touchstart.passive="aoTocar" @touchend.passive="aoSoltar">
     <div class="janela" aria-hidden="true" />
     <!-- barra lateral: coluna fixa a partir do md (pode ser escondida pelo cabeçalho), gaveta no celular -->
     <div

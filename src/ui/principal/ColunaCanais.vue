@@ -15,7 +15,8 @@ const props = defineProps({ g: { type: Object, default: null } });
 const { app } = usarApp();
 
 const estado = computed(() => props.g?.estado ?? null);
-const souDono = computed(() => estado.value?.dono === app.eu);
+// Numa conversa direta os canais são fixos (texto e chamada): ninguém gerencia.
+const souDono = computed(() => !props.g?.dm && estado.value?.dono === app.eu);
 const textos = doApp(() => {
   if (!estado.value) return [];
   const nao = app.naoLidas(props.g.id).canais;
@@ -60,6 +61,12 @@ async function revogarConvite() {
     alert(err.message);
   }
 }
+
+const removerContato = () =>
+  agir(
+    () => app.contatos.remover(props.g.dm),
+    `Remover ${props.g.nome} dos contatos? A conversa é apagada deste aparelho. A pessoa ainda tem o seu cartão: para que ela não consiga mais te chamar, gere um cartão novo em Configurações → Perfil.`,
+  );
 
 function alternarSilencio() {
   const lista = app.config.get('gruposSilenciados');
@@ -144,17 +151,20 @@ const secao = 'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-1.5
 <template>
   <!-- Barra lateral sem caixa (fica direto sobre o "vidro da janela"); na gaveta do celular vira um painel de vidro. -->
   <aside class="vidro flex min-w-0 flex-col overflow-hidden rounded-2xl md:rounded-none md:border-0 md:bg-transparent md:shadow-none md:backdrop-blur-none">
-    <div class="flex flex-none items-center gap-0.5 px-1.5 pt-1.5 pb-2 md:px-0 md:pt-0">
+    <div class="flex flex-none items-center gap-0.5 px-1.5 pt-1.5 pb-2 md:px-1 md:pt-0.5">
       <SeletorGrupo :g="g" />
       <template v-if="g">
-        <button type="button" :class="botaoTopo" title="Copiar convite" @click="copiarConvite"><span class="icon-[lucide--user-plus]"></span></button>
-        <button v-if="g.souAdmin" type="button" :class="botaoTopo" title="Revogar convite (gera um link novo)" @click="revogarConvite">
+        <button v-if="g.dm" type="button" :class="botaoTopo" title="Remover contato" @click="removerContato">
+          <span class="icon-[lucide--user-x]"></span>
+        </button>
+        <button v-else type="button" :class="botaoTopo" title="Copiar convite" @click="copiarConvite"><span class="icon-[lucide--user-plus]"></span></button>
+        <button v-if="g.souAdmin && !g.dm" type="button" :class="botaoTopo" title="Revogar convite (gera um link novo)" @click="revogarConvite">
           <span class="icon-[lucide--refresh-cw]"></span>
         </button>
         <button
           type="button"
           :class="botaoTopo"
-          :title="silenciado ? 'Grupo silenciado: clique para voltar a notificar' : 'Silenciar notificações deste grupo'"
+          :title="silenciado ? 'Silenciado: clique para voltar a notificar' : g.dm ? 'Silenciar notificações desta conversa' : 'Silenciar notificações deste grupo'"
           @click="alternarSilencio"
         >
           <span :class="silenciado ? 'icon-[lucide--bell-off]' : 'icon-[lucide--bell]'"></span>
@@ -163,7 +173,7 @@ const secao = 'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-1.5
     </div>
 
     <template v-if="g">
-      <div class="flex flex-1 flex-col overflow-y-auto px-1.5 pb-2 md:px-0">
+      <div class="flex flex-1 flex-col overflow-y-auto px-1.5 pb-2 md:px-1">
         <div class="flex items-center">
           <button type="button" :class="secao" :aria-expanded="!fechadas.texto" @click="fechadas.texto = !fechadas.texto">
             <span class="text-sm">💬</span> Texto
@@ -195,7 +205,7 @@ const secao = 'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-1.5
           </span>
         </div>
 
-        <div class="mt-3 border-t border-borda pt-2"></div>
+        <div class="h-2" aria-hidden="true"></div>
         <div class="flex items-center">
           <button type="button" :class="secao" :aria-expanded="!fechadas.voz" @click="fechadas.voz = !fechadas.voz">
             <span class="text-sm">🔊</span> Voz
@@ -248,7 +258,7 @@ const secao = 'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-1.5
 
     <!-- Rodapé sempre visível: dá acesso às configurações mesmo sem grupo. -->
     <!-- Cartão "eu": status, microfone, fone e configurações. -->
-    <div ref="raizMenu" class="bloco-sutil relative m-1.5 mt-0 flex items-center gap-0.5 p-1.5 md:mx-0 md:mb-0">
+    <div ref="raizMenu" class="bloco-sutil relative m-1.5 mt-0 flex items-center gap-0.5 p-1.5 md:mx-1 md:mb-0">
       <div
         v-if="menuStatus"
         class="popup absolute bottom-full left-0 z-10 mb-1.5 w-56"

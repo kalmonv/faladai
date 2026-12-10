@@ -1,5 +1,6 @@
 <script setup>
 // Coluna 4: pedidos de entrada (admins), membros online/offline, banidos e a opção de aprovação (dono).
+// Numa conversa direta: só as duas pessoas, sem moderação nem opções de grupo.
 import { computed } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { membrosPorStatus, podeModerar } from '../../core/estado.js';
@@ -32,7 +33,7 @@ const secoes = computed(() => {
 
   // Ações sobre membros aceitos: banir (admins) e cargos (dono).
   const acoesMembro = (mb) => {
-    if (!podeModerar(est, app.eu, mb.pub)) return [];
+    if (props.g.dm || !podeModerar(est, app.eu, mb.pub)) return [];
     const n = nome(mb.pub);
     return [
       souDono && mb.cargo !== 'admin' &&
@@ -74,7 +75,7 @@ const secoes = computed(() => {
       ),
     });
   }
-  return { lista, souDono, aprovacao: est.aprovacao, sonsAtivos: est.sonsAtivos };
+  return { lista, souDono: souDono && !props.g.dm, aprovacao: est.aprovacao, sonsAtivos: est.sonsAtivos };
 });
 
 // Quem está comigo no canal de voz deste grupo: chave pública -> chave de voz ('eu' ou peerId),
@@ -85,7 +86,7 @@ const chaveVoz = doApp(() => {
   return new Map(app.participantesVoz(v.grupo, v.canal).map((p) => [p.autor, p.chave]));
 });
 
-const selo = (mb) => (mb.pub === estado.value.dono ? ['icon-[lucide--crown]', 'Dono'] : mb.cargo === 'admin' ? ['icon-[lucide--shield]', 'Admin'] : null);
+const selo = (mb) => (props.g?.dm ? null : mb.pub === estado.value.dono ? ['icon-[lucide--crown]', 'Dono'] : mb.cargo === 'admin' ? ['icon-[lucide--shield]', 'Admin'] : null);
 
 async function mudarAprovacao(ev) {
   const c = ev.target;

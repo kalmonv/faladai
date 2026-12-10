@@ -42,7 +42,7 @@ function aoSoltar(ev) {
       </button>
       <button
         type="button"
-        class="mini hidden size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:grid"
+        class="mini hidden size-[30px] place-items-center rounded-lg text-base hover:bg-hover-msg md:grid"
         :class="paineis.lateralOculta && 'bg-hover-msg text-texto'"
         :title="paineis.lateralOculta ? 'Mostrar barra lateral' : 'Esconder barra lateral'"
         @click="paineis.lateralOculta = !paineis.lateralOculta"
@@ -51,9 +51,16 @@ function aoSoltar(ev) {
       </button>
       <!-- "Barra de endereço": canal, grupo e a conexão P2P -->
       <div class="mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-hover-msg px-3 py-1.5">
-        <span v-if="canal" class="icon-[lucide--hash] flex-none text-texto-fraco"></span>
-        <span class="truncate font-semibold">{{ canal?.nome ?? '' }}</span>
-        <span v-if="g?.estado.nome" class="min-w-0 truncate text-[13px] text-texto-fraco">{{ g.estado.nome }}</span>
+        <template v-if="g?.dm">
+          <!-- Conversa direta: o nome da pessoa no lugar de canal e grupo -->
+          <span class="icon-[lucide--at-sign] flex-none text-texto-fraco"></span>
+          <span class="truncate font-semibold">{{ g.nome }}</span>
+        </template>
+        <template v-else>
+          <span v-if="canal" class="icon-[lucide--hash] flex-none text-texto-fraco"></span>
+          <span class="truncate font-semibold">{{ canal?.nome ?? '' }}</span>
+          <span v-if="g?.nome" class="min-w-0 truncate text-[13px] text-texto-fraco">{{ g.nome }}</span>
+        </template>
         <span
           v-if="g"
           class="ml-auto hidden flex-none items-center gap-1.5 text-xs text-texto-fraco sm:flex"
@@ -65,27 +72,27 @@ function aoSoltar(ev) {
       </div>
       <!-- No celular, o microfone fica à mão sem abrir a gaveta. -->
       <template v-if="voz">
-        <button v-if="!voz.semMic" type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:hidden" :title="voz.mudo ? 'Ativar microfone' : 'Silenciar microfone'" @click="app.voz.alternarMudo()">
+        <button v-if="!voz.semMic" type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base md:hidden" :title="voz.mudo ? 'Ativar microfone' : 'Silenciar microfone'" @click="app.voz.alternarMudo()">
           <span :class="voz.mudo ? 'icon-[lucide--mic-off]' : 'icon-[lucide--mic]'"></span>
         </button>
-        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg text-perigo md:hidden" title="Sair da voz" @click="app.voz.sair()"><span class="icon-[lucide--phone-off]"></span></button>
+        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base text-perigo md:hidden" title="Sair da voz" @click="app.voz.sair()"><span class="icon-[lucide--phone-off]"></span></button>
       </template>
       <template v-if="podeUsar">
         <button
           v-if="canal"
           type="button"
-          class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg"
+          class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base"
           :class="painel === 'fixadas' && 'bg-hover-msg text-texto'"
           title="Mensagens fixadas"
           @click="alternar('fixadas')"
         >
           <span class="icon-[lucide--pin]"></span>
         </button>
-        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg" :class="painel === 'busca' && 'bg-hover-msg text-texto'" title="Buscar no grupo" @click="alternar('busca')">
+        <button type="button" class="mini grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base" :class="painel === 'busca' && 'bg-hover-msg text-texto'" title="Buscar no grupo" @click="alternar('busca')">
           <span class="icon-[lucide--search]"></span>
         </button>
       </template>
-      <button v-if="temMembros" type="button" class="mini relative grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg lg:hidden" title="Membros" @click="paineis.direito = true">
+      <button v-if="temMembros" type="button" class="mini relative grid size-9 place-items-center rounded-lg text-lg hover:bg-hover-msg md:size-[30px] md:text-base lg:hidden" title="Membros" @click="paineis.direito = true">
         <span class="icon-[lucide--users]"></span>
         <span
           v-if="pedidos"
@@ -104,7 +111,11 @@ function aoSoltar(ev) {
     </div>
     <div v-if="!g" class="hidden flex-1 md:block" />
     <div v-else-if="!g.estado.pronto" class="flex-1 p-6 text-center text-texto-fraco">
-      Aguardando alguém do grupo ficar online para sincronizar o histórico…
+      {{
+        g.dm
+          ? `Abrindo a conversa com ${g.nome}: ela chega assim que vocês dois estiverem online…`
+          : 'Aguardando alguém do grupo ficar online para sincronizar o histórico…'
+      }}
     </div>
     <TelaEspera v-else-if="!membro" :g="g" />
     <ListaMensagens v-else :g="g" />

@@ -11,7 +11,7 @@
 //   2. contentHint da faixa: diz ao encoder o que preservar;
 //   3. envio: H.264 primeiro (costuma ter codificação por hardware) e, no sender, maxBitrate, maxFramerate
 //      e degradationPreference. O teto padrão do navegador (~2,5 Mbps) não sustenta 1080p em movimento.
-// Como em opus.js, o RTCPeerConnection vem dos campos internos do peerlink; sem eles, vale o padrão.
+// Como em opus.js, o RTCPeerConnection vem de peer.connection (peerlink); sem ele, vale o padrão.
 
 export const MODOS_TELA = ['nitidez', 'fluidez', 'fluidez60'];
 export const MODO_TELA_PADRAO = 'fluidez';

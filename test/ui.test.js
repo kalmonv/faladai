@@ -7,6 +7,7 @@ import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { App } from '../src/app/app.js';
 import { canaisVisiveis } from '../src/core/estado.js';
+import { redeContatosMuda } from './contatosFalsos.js';
 
 // O mínimo de navegador que os componentes tocam ao montar.
 const nada = () => {};
@@ -40,7 +41,7 @@ class SalaMuda extends EventTarget {
 
 let n = 0;
 async function novoApp() {
-  const app = new App({ perfil: `ui-${++n}`, criarSala: (o) => new SalaMuda(o) });
+  const app = new App({ perfil: `ui-${++n}`, criarSala: (o) => new SalaMuda(o), criarRedeContatos: redeContatosMuda });
   await app.iniciar();
   return app;
 }

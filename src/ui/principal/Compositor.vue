@@ -25,7 +25,9 @@ const dica = computed(() =>
   aguardando.value
     ? 'Aguardando sincronizar com um membro do grupo para poder enviar…'
     : props.canal
-      ? `Conversar em #${props.canal.nome}`
+      ? props.g?.dm
+        ? `Mensagem para ${props.g.nome}`
+        : `Conversar em #${props.canal.nome}`
       : 'Escolha um canal',
 );
 const respondendo = computed(() => {
