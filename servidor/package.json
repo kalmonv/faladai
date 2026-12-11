@@ -1,0 +1,17 @@
+{
+  "name": "faladai-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tracker WebSocket e servidor TURN para um grupo do faladai",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env index.js"
+  },
+  "engines": {
+    "node": ">=22.9"
+  },
+  "dependencies": {
+    "bittorrent-tracker": "^11.2.3",
+    "node-turn": "^0.0.6"
+  }
+}
