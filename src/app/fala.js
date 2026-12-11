@@ -1,4 +1,4 @@
-// Leitura em voz alta (speechSynthesis) de quem acabou de entrar no canal de voz.
+// Leitura em voz alta (speechSynthesis) de quem acabou de entrar ou sair do canal de voz.
 //
 // O nome é escrito pelo próprio usuário: antes de ler, tira links, emojis e símbolos e corta em
 // MAX_NOME_FALADO caracteres (no fim de uma palavra, sem "..." — algumas vozes leriam "ponto ponto ponto").
@@ -24,15 +24,24 @@ export function nomeFalado(nome) {
   return /[\p{L}\p{N}]/u.test(s) ? s : '';
 }
 
-/** "Ana acabou de entrar na chamada." / "Ana e Bia acabaram..." / "Ana, Bia e mais 2 pessoas acabaram..." */
-export function fraseEntrada(nomes) {
+/** "Ana" / "Ana e Bia" / "Ana, Bia e Caio" / "Ana, Bia e mais 2 pessoas" ('' sem nomes). */
+function listaFalada(nomes) {
   const n = nomes.map((x) => nomeFalado(x) || 'Alguém');
-  if (!n.length) return '';
-  let lista;
-  if (n.length === 1) lista = n[0];
-  else if (n.length <= MAX_NOMES_FALADOS) lista = `${n.slice(0, -1).join(', ')} e ${n.at(-1)}`;
-  else lista = `${n[0]}, ${n[1]} e mais ${n.length - 2} ${n.length - 2 === 1 ? 'pessoa' : 'pessoas'}`;
-  return `${lista} ${n.length === 1 ? 'acabou' : 'acabaram'} de entrar na chamada.`;
+  if (n.length <= 1) return n[0] ?? '';
+  if (n.length <= MAX_NOMES_FALADOS) return `${n.slice(0, -1).join(', ')} e ${n.at(-1)}`;
+  return `${n[0]}, ${n[1]} e mais ${n.length - 2} ${n.length - 2 === 1 ? 'pessoa' : 'pessoas'}`;
+}
+
+/** "Ana acabou de entrar na chamada." / "Ana e Bia acabaram de entrar na chamada." */
+export function fraseEntrada(nomes) {
+  if (!nomes.length) return '';
+  return `${listaFalada(nomes)} ${nomes.length === 1 ? 'acabou' : 'acabaram'} de entrar na chamada.`;
+}
+
+/** "Ana saiu da chamada." / "Ana e Bia saíram da chamada." */
+export function fraseSaida(nomes) {
+  if (!nomes.length) return '';
+  return `${listaFalada(nomes)} ${nomes.length === 1 ? 'saiu' : 'saíram'} da chamada.`;
 }
 
 const suportaFala = () => typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined';

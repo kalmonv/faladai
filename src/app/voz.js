@@ -33,7 +33,7 @@
 // também carrega fora do navegador (o nó sempre ligado, em Node, importa o App inteiro).
 import { criarCadeiaEfeito, efeitoValido, ganhoMicValido, suportaEfeito } from './efeitos.js';
 import { ganhoNormalizado } from './sons.js';
-import { fraseEntrada, leitorPadrao } from './fala.js';
+import { fraseEntrada, fraseSaida, leitorPadrao } from './fala.js';
 import { MAX_SOM_MS } from '../core/estado.js';
 import { restricoesTela, opcoesCapturaTela, modoTelaValido, PERFIS_TELA } from '../net/video.js';
 
@@ -55,8 +55,9 @@ const VOLUME_AVISO = 0.15;
 // Quem some do canal e volta antes disso (reconexão rápida) não gera aviso de saída nem de entrada.
 export const TOLERANCIA_SAIDA_MS = 3000;
 const INTERVALO_AVISO_MS = 300; // várias pessoas entrando/saindo juntas: um aviso só
-// Leitura do nome de quem entra: quem entrar até JANELA_LEITURA_MS depois do primeiro vai na mesma frase
-// (a janela não recomeça a cada entrada). A mesma pessoa é lida no máximo uma vez a cada REPETICAO_LEITURA_MS.
+// Leitura do nome de quem entra e sai: quem entrar (ou sair) até JANELA_LEITURA_MS depois do primeiro vai na
+// mesma frase (a janela não recomeça a cada um). A saída já esperou TOLERANCIA_SAIDA_MS antes de entrar na janela.
+// A mesma pessoa é lida no máximo uma vez a cada REPETICAO_LEITURA_MS (separado para entrada e saída).
 export const JANELA_LEITURA_MS = 2000;
 export const REPETICAO_LEITURA_MS = 30000;
 
@@ -208,9 +209,9 @@ export class Voz extends EventTarget {
     this.presentesVoz = null; // chaves públicas dos outros no canal, na última reconciliação (null = ainda não vi)
     this.saidasPendentes = new Map(); // autor -> timer do aviso de saída (cancelado se voltar a tempo)
     this.ultimoAviso = 0;
-    this.leituraPendente = new Set(); // autores que entraram e ainda vão ser lidos
+    this.leituraPendente = { entrou: new Set(), saiu: new Set() }; // autores que ainda vão ser lidos
     this.timerLeitura = null;
-    this.ultimaLeitura = new Map(); // autor -> quando o nome foi lido pela última vez (ms)
+    this.ultimaLeitura = new Map(); // `${tipo}|${autor}` -> quando o nome foi lido pela última vez (ms)
     this.aoMudarSala = () => this.reconciliar();
     this.aoReceberMidia = (ev) => this.receberMidia(ev.detail);
   }
@@ -847,42 +848,55 @@ export class Voz extends EventTarget {
       if (agora.has(autor) || this.saidasPendentes.has(autor)) continue;
       const timer = setTimeout(() => {
         this.saidasPendentes.delete(autor);
-        if (this.presentesVoz && !this.presentesVoz.has(autor)) this.tocarAviso('saiu');
+        if (this.presentesVoz && !this.presentesVoz.has(autor)) {
+          this.tocarAviso('saiu');
+          this.agendarLeitura('saiu', [autor]);
+        }
       }, TOLERANCIA_SAIDA_MS);
       this.saidasPendentes.set(autor, timer);
     }
     if (entraram.length) {
       this.tocarAviso('entrou');
-      this.agendarLeitura(entraram);
+      this.agendarLeitura('entrou', entraram);
     }
   }
 
-  /** Junta quem entrou na janela de leitura; ao fim dela, lê os nomes numa frase só. */
-  agendarLeitura(autores, agora = Date.now()) {
+  /** Junta quem entrou ou saiu ('entrou' | 'saiu') na janela de leitura; ao fim dela, lê tudo de uma vez. */
+  agendarLeitura(tipo, autores, agora = Date.now()) {
     if (!this.lerNomesVoz || this.surdo) return;
     for (const autor of autores) {
-      if (agora - (this.ultimaLeitura.get(autor) ?? -Infinity) < REPETICAO_LEITURA_MS) continue;
-      this.leituraPendente.add(autor);
+      if (agora - (this.ultimaLeitura.get(`${tipo}|${autor}`) ?? -Infinity) < REPETICAO_LEITURA_MS) continue;
+      this.leituraPendente[tipo].add(autor);
     }
-    if (this.leituraPendente.size && !this.timerLeitura) {
-      this.timerLeitura = setTimeout(() => this.lerEntradas(), JANELA_LEITURA_MS);
+    if ((this.leituraPendente.entrou.size || this.leituraPendente.saiu.size) && !this.timerLeitura) {
+      this.timerLeitura = setTimeout(() => this.lerEntradasESaidas(), JANELA_LEITURA_MS);
     }
   }
 
-  /** Lê quem entrou e continua no canal (quem saiu dentro da janela não é lido). */
-  lerEntradas(agora = Date.now()) {
+  /**
+   * Lê quem entrou e continua no canal, e quem saiu e não voltou: "Ana acabou de entrar na chamada. Bia saiu da chamada."
+   * Quem entrou e saiu (ou saiu e voltou) dentro da janela não é lido.
+   */
+  lerEntradasESaidas(agora = Date.now()) {
     this.timerLeitura = null;
-    const autores = [...this.leituraPendente].filter((a) => this.presentesVoz?.has(a));
-    this.leituraPendente.clear();
-    if (!autores.length || !this.atual || this.surdo || !this.lerNomesVoz) return false;
-    for (const autor of autores) this.ultimaLeitura.set(autor, agora);
-    return this.leitor.falar(fraseEntrada(autores.map((a) => this.nomeNaVoz(a))), { volume: this.volumeSons });
+    const presentes = this.presentesVoz;
+    const entraram = [...this.leituraPendente.entrou].filter((a) => presentes?.has(a));
+    const sairam = [...this.leituraPendente.saiu].filter((a) => presentes && !presentes.has(a));
+    this.leituraPendente.entrou.clear();
+    this.leituraPendente.saiu.clear();
+    if ((!entraram.length && !sairam.length) || !this.atual || this.surdo || !this.lerNomesVoz) return false;
+    for (const a of entraram) this.ultimaLeitura.set(`entrou|${a}`, agora);
+    for (const a of sairam) this.ultimaLeitura.set(`saiu|${a}`, agora);
+    const nomes = (autores) => autores.map((a) => this.nomeNaVoz(a));
+    const texto = [entraram.length && fraseEntrada(nomes(entraram)), sairam.length && fraseSaida(nomes(sairam))].filter(Boolean).join(' ');
+    return this.leitor.falar(texto, { volume: this.volumeSons });
   }
 
   cancelarLeitura() {
     clearTimeout(this.timerLeitura);
     this.timerLeitura = null;
-    this.leituraPendente.clear();
+    this.leituraPendente.entrou.clear();
+    this.leituraPendente.saiu.clear();
   }
 
   /** Apelido de alguém no grupo da chamada (ou do contato); null se não souber (lê "Alguém", nunca a chave). */

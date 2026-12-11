@@ -29,7 +29,7 @@ export function padroes() {
     sonsDosOutros: true, // false = não toco os sons dos outros (os meus continuam indo para eles)
     sonsMutadosPorMim: [], // chaves públicas cujos sons eu não quero ouvir
     avisosVoz: true, // som quando alguém (ou eu) entra ou sai do canal de voz
-    lerNomesVoz: true, // lê em voz alta o nome de quem entra no canal de voz (app/fala.js)
+    lerNomesVoz: true, // lê em voz alta o nome de quem entra e sai do canal de voz (app/fala.js)
     // Conexão
     trackersExtras: [], // somados aos padrão; nunca os substituem
     usarIcePadrao: true,

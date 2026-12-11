@@ -1,7 +1,7 @@
 // Texto lido em voz alta quando alguém entra no canal de voz.
 
 import { describe, it, expect } from 'vitest';
-import { nomeFalado, fraseEntrada, MAX_NOME_FALADO } from '../src/app/fala.js';
+import { nomeFalado, fraseEntrada, fraseSaida, MAX_NOME_FALADO } from '../src/app/fala.js';
 
 describe('nomeFalado', () => {
   it('mantém nomes curtos, com acento', () => {
@@ -46,5 +46,15 @@ describe('fraseEntrada', () => {
     expect(fraseEntrada([null])).toBe('Alguém acabou de entrar na chamada.');
     expect(fraseEntrada(['🎮'])).toBe('Alguém acabou de entrar na chamada.');
     expect(fraseEntrada([])).toBe('');
+  });
+});
+
+describe('fraseSaida', () => {
+  it('singular, plural e resumo', () => {
+    expect(fraseSaida(['Ana'])).toBe('Ana saiu da chamada.');
+    expect(fraseSaida(['Ana', 'Bia'])).toBe('Ana e Bia saíram da chamada.');
+    expect(fraseSaida(['Ana', 'Bia', 'Caio', 'Davi', 'Eva'])).toBe('Ana, Bia e mais 3 pessoas saíram da chamada.');
+    expect(fraseSaida([null])).toBe('Alguém saiu da chamada.');
+    expect(fraseSaida([])).toBe('');
   });
 });

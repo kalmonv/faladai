@@ -1173,15 +1173,16 @@ describe('Voz: avisos de entrada e saída', () => {
   });
 });
 
-describe('Voz: leitura do nome de quem entra', () => {
+describe('Voz: leitura do nome de quem entra e sai', () => {
   let leitor;
-  const membros = new Map([['ANA', { nome: 'Ana' }], ['BIA', { nome: 'Bia' }], ['CAIO', { nome: 'Caio 🎮' }]]);
+  const membros = new Map([['ANA', { nome: 'Ana' }], ['BIA', { nome: 'Bia' }], ['CAIO', { nome: 'Caio 🎮' }], ['DAVI', { nome: 'Davi' }]]);
   const pessoa = (autor, peerId = autor) => ({ peerId, autor, camera: false, tela: false, semMic: false, ver: [] });
   const mudarSala = (autores) => {
     sala.participantes = autores.map((a) => pessoa(a));
     sala.dispatchEvent(new Event('mudou'));
   };
   const falas = () => leitor.falar.mock.calls.map((c) => c[0]);
+  const entradas = () => falas().filter((f) => f.includes('entrar'));
 
   beforeEach(async () => {
     vi.useFakeTimers();
@@ -1227,12 +1228,49 @@ describe('Voz: leitura do nome de quem entra', () => {
     vi.advanceTimersByTime(5000); // passou da tolerância: saiu de verdade
     mudarSala(['ANA']);
     vi.advanceTimersByTime(2000);
-    expect(falas()).toHaveLength(1);
+    expect(entradas()).toHaveLength(1);
     mudarSala([]);
     vi.advanceTimersByTime(30000);
     mudarSala(['ANA']);
     vi.advanceTimersByTime(2000);
-    expect(falas()).toHaveLength(2);
+    expect(entradas()).toHaveLength(2);
+  });
+
+  it('quem sai é lido depois da tolerância de saída mais a janela', () => {
+    mudarSala(['ANA', 'BIA']);
+    vi.advanceTimersByTime(2000);
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(3000 + 1900);
+    expect(falas()).toHaveLength(1);
+    vi.advanceTimersByTime(100);
+    expect(falas().at(-1)).toBe('Bia saiu da chamada.');
+  });
+
+  it('saídas juntas vão na mesma frase; entrada e saída na mesma janela, numa fala só', () => {
+    mudarSala(['ANA', 'BIA']);
+    vi.advanceTimersByTime(2000);
+    mudarSala([]);
+    vi.advanceTimersByTime(3000 + 2000);
+    expect(falas().at(-1)).toBe('Ana e Bia saíram da chamada.');
+
+    mudarSala(['CAIO']);
+    vi.advanceTimersByTime(2000);
+    expect(falas().at(-1)).toBe('Caio acabou de entrar na chamada.');
+    mudarSala([]);
+    vi.advanceTimersByTime(3000); // Caio saiu de verdade: a janela abre com a saída dele
+    mudarSala(['DAVI']); // e o Davi entra dentro dela
+    vi.advanceTimersByTime(2000);
+    expect(falas().at(-1)).toBe('Davi acabou de entrar na chamada. Caio saiu da chamada.');
+  });
+
+  it('reconexão rápida não é lida como saída', () => {
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(2000);
+    mudarSala([]);
+    vi.advanceTimersByTime(1500);
+    mudarSala(['ANA']);
+    vi.advanceTimersByTime(10000);
+    expect(falas()).toEqual(['Ana acabou de entrar na chamada.']);
   });
 
   it('desligado nas configurações, não lê; os sons de aviso continuam', async () => {

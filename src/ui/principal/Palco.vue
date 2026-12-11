@@ -10,7 +10,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
 import { abrirMenuVoz } from '../estado-ui.js';
-import { nomeNoGrupo } from '../util.js';
+import { corDe, nomeNoGrupo } from '../util.js';
+import { urlDaFoto } from '../fotos.js';
 import Avatar from '../comum/Avatar.vue';
 import VideoStream from '../comum/VideoStream.vue';
 
@@ -45,7 +46,16 @@ const quadros = doApp(() => {
     });
   const pessoas = participantes.map((p) => {
     const cam = camera.get(p.chave);
+    const eu = p.chave === 'eu';
+    // Sem câmera, o quadro leva o fundo do perfil da pessoa (como no cartão de perfil); sem fundo, a cor dela.
+    const meta = cam ? null : eu ? app.fundo : (estado?.membros.get(p.autor)?.fundo ?? null);
+    const url = meta ? urlDaFoto(app, voz.grupo, meta, eu ? null : p.autor) : null;
     return {
+      fundo: cam
+        ? null
+        : url
+          ? { backgroundImage: `url(${url})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+          : { background: `linear-gradient(135deg, ${corDe(p.autor)}, var(--a1))` },
       id: cam ? cam.chave : `p:${p.chave}`,
       stream: cam?.stream ?? null,
       espelho: !!cam && p.chave === 'eu',
@@ -154,13 +164,15 @@ const menu = (ev, q) => q.autor && !q.eu && abrirMenuVoz(ev, grupoVoz.value, app
           ? 'shadow-[0_0_18px_-2px_var(--color-som)] outline-3 -outline-offset-3 outline-som'
           : q.falante && falando.has(q.falante) && 'shadow-[0_0_18px_-2px_var(--color-sucesso)] outline-3 -outline-offset-3 outline-sucesso',
       ]"
-      :style="tamanhos?.get(q.id)"
+      :style="[q.fundo, tamanhos?.get(q.id)]"
       :title="q.autor && !q.eu ? 'Clique para destacar; duplo clique para tela cheia; botão direito para volume e opções' : 'Clique para destacar; duplo clique para tela cheia'"
       @click="alternarFoco(q.id)"
       @contextmenu.prevent="menu($event, q)"
       @dblclick="telaCheia"
     >
-      <VideoStream v-if="q.stream" :stream="q.stream" :espelho="q.espelho" />
+      <!-- Véu escuro sobre o fundo: avatar, nome e anel de fala legíveis em qualquer imagem. -->
+      <div v-if="q.fundo" class="pointer-events-none absolute inset-0 bg-black/45"></div>
+      <VideoStream v-if="q.stream":stream="q.stream" :espelho="q.espelho" />
       <Avatar v-else-if="!q.tela" :pub="q.autor" :nome="q.texto" :grupo="grupoVoz" :falante="q.falante" tamanho="aspect-square h-[55%] max-h-18 text-2xl" />
       <button
         v-else-if="!q.tela.assistindo"

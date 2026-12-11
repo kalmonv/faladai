@@ -26,8 +26,8 @@ const info = doApp(() => ({ volume: Math.round(v.volumeSons * 100), outros: v.so
     />
     <Interruptor
       :ligado="info.lerNomes"
-      rotulo="Ler o nome de quem entra"
-      descricao="Uma voz diz &quot;Ana acabou de entrar na chamada.&quot; Quem entra junto vai na mesma frase. Sai pelo alto-falante padrão do sistema e precisa de uma voz em português no aparelho."
+      rotulo="Ler o nome de quem entra e sai"
+      descricao="Uma voz diz &quot;Ana acabou de entrar na chamada.&quot; ou &quot;Ana saiu da chamada.&quot; Quem entra ou sai junto vai na mesma frase. Sai pelo alto-falante padrão do sistema e precisa de uma voz em português no aparelho."
       :ao-mudar="(ligado) => v.definirLerNomesVoz(ligado)"
     />
     <label class="block">
