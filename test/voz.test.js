@@ -269,8 +269,24 @@ describe('Voz: indicador de quem está falando', () => {
     voz.atualizarFala(1120);
     voz.atualizarFala(1240);
     expect(voz.falando.has('p1')).toBe(true); // pausa curta: continua aceso
+    voz.atualizarFala(1450);
+    expect(voz.falando.has('p1')).toBe(true); // ainda dentro do meio segundo
     voz.atualizarFala(1500);
     expect(voz.falando.has('p1')).toBe(false);
+  });
+
+  it('no automático, meu anel acende com voz baixa (acima de -50 dB); o de quem eu ouço continua em -36 dB', () => {
+    voz.medidores.set('eu', medidor(0.005)).set('p1', medidor(0.005)); // ≈ -46 dB
+    voz.atualizarFala(1000);
+    expect(voz.falando).toEqual(new Set(['eu']));
+  });
+
+  it('mede a janela inteira: uma sílaba curta no meio do silêncio também acende', () => {
+    // Só um bloco de ~10 ms com som, no fim da janela: a média da janela ficaria abaixo do limiar.
+    const silaba = { getFloatTimeDomainData: (b) => { b.fill(0); b.fill(0.03, b.length - 512); } };
+    voz.medidores.set('p1', silaba);
+    voz.atualizarFala(1000);
+    expect(voz.falando.has('p1')).toBe(true);
   });
 
   it('mudo ou ensurdecido: o próprio microfone não acende, nem pelo som de antes de mutar', () => {
@@ -632,7 +648,7 @@ describe('Voz: apertar para falar e sensibilidade', () => {
     eu.nivel = 0;
     voz.atualizarFala(1200);
     expect(enviando()).toBe(true);
-    voz.atualizarFala(1500);
+    voz.atualizarFala(1600);
     expect(enviando()).toBe(false);
 
     await voz.definirLimiar(null);

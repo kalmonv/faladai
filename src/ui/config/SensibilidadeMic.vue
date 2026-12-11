@@ -3,7 +3,7 @@
 // fora dela, "Testar microfone" abre o microfone escolhido só para medir. Para sozinho ao sair da seção.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
-import { emDb, LIMIAR_MIN_DB, LIMIAR_MAX_DB } from '../../app/voz.js';
+import { emDb, picoRms, AMOSTRAS_MEDICAO, LIMIAR_FALA_EU_DB, LIMIAR_MIN_DB, LIMIAR_MAX_DB } from '../../app/voz.js';
 import { agir } from '../util.js';
 import Bloco from '../comum/Bloco.vue';
 
@@ -37,15 +37,11 @@ async function iniciarTeste() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: id ? { deviceId: { ideal: id } } : true });
     const ctx = new AudioContext();
     const analisador = ctx.createAnalyser();
-    analisador.fftSize = 1024;
+    // Mede do mesmo jeito que a chamada, para a barra bater com o anel.
+    analisador.fftSize = AMOSTRAS_MEDICAO;
     ctx.createMediaStreamSource(stream).connect(analisador);
-    const buf = new Float32Array(analisador.fftSize);
-    medirTeste = () => {
-      analisador.getFloatTimeDomainData(buf);
-      let soma = 0;
-      for (const x of buf) soma += x * x;
-      return emDb(Math.sqrt(soma / buf.length));
-    };
+    const buf = new Float32Array(AMOSTRAS_MEDICAO);
+    medirTeste = () => emDb(picoRms(analisador, buf));
     pararTeste = () => {
       medirTeste = null;
       stream.getTracks().forEach((t) => t.stop());
@@ -69,7 +65,9 @@ const limiar = computed({
   get: () => cfg.value.limiar ?? PADRAO_MANUAL_DB,
   set: (db) => agir(() => app.voz.definirLimiar(Number(db))),
 });
-const passou = computed(() => !manual.value || nivel.value > limiar.value);
+// A marca: no manual, onde a transmissão abre; no automático, onde o meu anel verde acende.
+const marca = computed(() => (manual.value ? limiar.value : LIMIAR_FALA_EU_DB));
+const passou = computed(() => nivel.value > marca.value);
 const escolherModo = (m) => agir(() => app.voz.definirLimiar(m ? limiar.value : null));
 </script>
 
@@ -88,7 +86,7 @@ const escolherModo = (m) => agir(() => app.voz.definirLimiar(m ? limiar.value : 
       <div class="medidor h-3">
         <div class="h-full transition-[width] duration-75" :class="passou ? 'bg-sucesso' : 'bg-alerta'" :style="{ width: pct(nivel) }" />
       </div>
-      <div v-if="manual" class="absolute -top-1 -bottom-1 w-0.5 rounded-full bg-texto" :style="{ left: pct(limiar) }" />
+      <div class="absolute -top-1 -bottom-1 w-0.5 rounded-full" :class="manual ? 'bg-texto' : 'bg-texto-fraco'" :style="{ left: pct(marca) }" />
     </div>
     <label v-if="manual" class="block">
       <span class="flex justify-between text-xs text-texto-fraco"><span>Limiar</span><span>{{ limiar }} dB</span></span>
@@ -98,6 +96,7 @@ const escolherModo = (m) => agir(() => app.voz.definirLimiar(m ? limiar.value : 
       <template v-if="cfg.naChamada">Medindo o microfone da chamada (depois da supressão de ruído).</template>
       <template v-else>Fale algo: a barra deve se mexer. Fora de uma chamada o teste mede o microfone sem filtro.</template>
       <template v-if="manual"> Com a barra verde, você está transmitindo.</template>
+      <template v-else> Passando da marca ({{ LIMIAR_FALA_EU_DB }} dB), seu anel fica verde na chamada.</template>
       <template v-if="cfg.ptt"> Com "apertar para falar", a sensibilidade não é usada.</template>
     </p>
     <button v-if="!cfg.naChamada" type="button" class="btn btn-md self-start" @click="testando ? pararTeste() : iniciarTeste()">

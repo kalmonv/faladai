@@ -92,10 +92,18 @@ function suportaPadrao(motor) {
 
 const TIPOS = ['audio', 'camera', 'tela'];
 export const SOB_DEMANDA = ['tela']; // só enviados a quem pediu
-const LIMIAR_FALA = 0.015; // RMS acima disso = falando (≈ -36 dB)
+const LIMIAR_FALA = 0.015; // RMS acima disso = falando (≈ -36 dB), para quem eu ouço
+// Meu anel, fora da sensibilidade manual: só serve para o anel (a transmissão não depende dele), então é bem
+// mais baixo. O microfone já filtrado de um notebook ou headset fala em torno de -40 a -50 dB.
+export const LIMIAR_FALA_EU_DB = -50;
+const LIMIAR_FALA_EU = 10 ** (LIMIAR_FALA_EU_DB / 20);
 const INTERVALO_MEDICAO_MS = 60; // também é o atraso máximo para abrir a transmissão com sensibilidade manual
 // Continua "falando" por este tempo depois do último som: sem isso o anel verde pisca entre as sílabas.
-const SEGURAR_FALA_MS = 400;
+const SEGURAR_FALA_MS = 500;
+// Amostras lidas a cada medição: 4096 (~85 ms a 48 kHz) cobre o intervalo inteiro entre medições,
+// e não só um pedaço dele. O volume é o pico do RMS em blocos curtos dentro dessa janela.
+export const AMOSTRAS_MEDICAO = 4096;
+const BLOCO_RMS = 512; // ~10 ms: curto o bastante para não diluir uma sílaba no silêncio em volta
 // "Apertar para falar": continua transmitindo um instante depois de soltar, para não cortar a última sílaba.
 export const SOLTAR_PTT_MS = 200;
 export const VOLUME_MAX = 2;
@@ -105,11 +113,17 @@ export const LIMIAR_MAX_DB = 0;
 /** RMS (0..1) em decibéis. */
 export const emDb = (rms) => (rms > 0 ? Math.max(LIMIAR_MIN_DB, 20 * Math.log10(rms)) : LIMIAR_MIN_DB);
 
-function rmsDe(analisador, buf) {
+/** Maior RMS (0..1) entre os blocos de BLOCO_RMS amostras da janela atual do analisador. */
+export function picoRms(analisador, buf = new Float32Array(AMOSTRAS_MEDICAO)) {
   analisador.getFloatTimeDomainData(buf);
-  let soma = 0;
-  for (const v of buf) soma += v * v;
-  return Math.sqrt(soma / buf.length);
+  let pico = 0;
+  for (let i = 0; i < buf.length; i += BLOCO_RMS) {
+    const fim = Math.min(buf.length, i + BLOCO_RMS);
+    let soma = 0;
+    for (let j = i; j < fim; j++) soma += buf[j] * buf[j];
+    pico = Math.max(pico, Math.sqrt(soma / (fim - i)));
+  }
+  return pico;
 }
 
 const CAMERA = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
@@ -1293,7 +1307,7 @@ export class Voz extends EventTarget {
   /** Volume atual do meu microfone em dB (para o medidor das configurações), ou null fora de chamada. */
   nivelLocal() {
     const analisador = this.medidores.get('eu');
-    return analisador ? emDb(rmsDe(analisador, new Float32Array(analisador.fftSize || 512))) : null;
+    return analisador ? emDb(picoRms(analisador)) : null;
   }
 
   // ---------- volume por pessoa ----------
@@ -1384,14 +1398,14 @@ export class Voz extends EventTarget {
   medir(chave, stream) {
     if (!this.ctx || !stream.getAudioTracks().length) return;
     const analisador = this.ctx.createAnalyser();
-    analisador.fftSize = 512;
+    analisador.fftSize = AMOSTRAS_MEDICAO;
     this.ctx.createMediaStreamSource(stream).connect(analisador);
     this.medidores.set(chave, analisador);
   }
 
   /** Chamada a cada INTERVALO_MEDICAO_MS: quem passou do limiar de volume (ou passou há pouco) está falando. */
   atualizarFala(agoraMs = Date.now()) {
-    const buf = new Float32Array(512);
+    const buf = new Float32Array(AMOSTRAS_MEDICAO);
     const agora = new Set();
     const autorDe = new Map([...this.recebidos.values()].filter((r) => r.tipo === 'audio').map((r) => [r.peerId, r.autor]));
     let aberta = false;
@@ -1403,8 +1417,8 @@ export class Voz extends EventTarget {
         this.ultimaFala.delete(chave);
         continue;
       }
-      const limiar = (eu && this.limiarManual) || LIMIAR_FALA;
-      if (rmsDe(analisador, buf) > limiar) this.ultimaFala.set(chave, agoraMs);
+      const limiar = eu ? this.limiarManual ?? LIMIAR_FALA_EU : LIMIAR_FALA;
+      if (picoRms(analisador, buf) > limiar) this.ultimaFala.set(chave, agoraMs);
       if (agoraMs - (this.ultimaFala.get(chave) ?? -Infinity) >= SEGURAR_FALA_MS) continue;
       if (eu) aberta = true;
       // No "apertar para falar", eu só acendo quando estou transmitindo.
