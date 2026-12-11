@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { gerarChaves, carregarChaves } from '../src/core/identidade.js';
 import { criarEntrada, validarEntrada } from '../src/core/entrada.js';
 import { construirEstado } from '../src/core/estado.js';
-import { resumo, faltantes } from '../src/core/sync.js';
+import { resumo, faltantes, indice, nadaFalta } from '../src/core/sync.js';
 import { Relogio, formatar } from '../src/core/relogio.js';
 import { canonical } from '../src/core/bytes.js';
 
@@ -218,5 +218,25 @@ describe('sync', () => {
     const meu = [e('a', 3), e('a', 1), e('a', 2), e('b', 1)];
     expect(faltantes(meu, { a: 1 }).map((x) => x.id)).toEqual(['a2', 'a3', 'b1']);
     expect(faltantes(meu, 'lixo')).toHaveLength(4);
+  });
+
+  it('faltantes vem na ordem do log (hlc), mantendo cada autor em ordem de seq', () => {
+    const h = (autor, seq, t) => ({ autor, seq, id: `${autor}${seq}`, hlc: `170000000000${t}-000000` });
+    const meu = [h('a', 1, 1), h('a', 2, 5), h('b', 1, 2), h('b', 2, 3), h('c', 1, 3)];
+    expect(faltantes(meu, {}).map((x) => x.id)).toEqual(['a1', 'b1', 'b2', 'c1', 'a2']);
+  });
+
+  it('indice: resumo contíguo e maior seq; nadaFalta decide sem percorrer o log', () => {
+    const meu = [e('a', 1), e('a', 2), e('a', 4), e('b', 1)];
+    const { resumo: r, maximos } = indice(meu);
+    expect(r).toEqual({ a: 2, b: 1 });
+    expect(maximos).toEqual({ a: 4, b: 1 });
+    expect(nadaFalta(maximos, { a: 4, b: 1, z: 9 })).toBe(true);
+    // O outro tem 1..3 de "a": falta o 4 (além do buraco no meu lado). faltantes concorda.
+    expect(nadaFalta(maximos, { a: 3, b: 1 })).toBe(false);
+    expect(faltantes(meu, { a: 3, b: 1 }).map((x) => x.id)).toEqual(['a4']);
+    expect(nadaFalta(maximos, { b: 1 })).toBe(false);
+    expect(nadaFalta(maximos, 'lixo')).toBe(false);
+    expect(nadaFalta({}, {})).toBe(true);
   });
 });

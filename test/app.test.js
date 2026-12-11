@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { App } from '../src/app/app.js';
-import { resumo, faltantes } from '../src/core/sync.js';
+import { resumo, faltantes, indice } from '../src/core/sync.js';
 import { entradasVisiveis, filtrarRecebidas } from '../src/core/acesso.js';
 import { marcarMencao } from '../src/core/mencoes.js';
 import { canaisVisiveis } from '../src/core/estado.js';
@@ -68,6 +68,16 @@ class SalaFalsa extends EventTarget {
     v.dispatchEvent(new CustomEvent('resumo', { detail: { r: resumo(await this.obterEntradas(v.eu)), autor: this.eu } }));
     await this.enviarFaltantesPara(v);
     await v.enviarFaltantesPara(this);
+    // Perfis assinados: como a Sala real, só entre membros aceitos (dos dois lados).
+    if (this.perfis && v.perfis && this.politica(v.eu).completo && v.politica(this.eu).completo) {
+      await v.perfis.receber(this.perfis.maisNovosQue(v.perfis.resumo()), this.eu);
+      await this.perfis.receber(v.perfis.maisNovosQue(this.perfis.resumo()), v.eu);
+    }
+  }
+  difundirPerfis(docs) {
+    for (const v of this.vizinhos()) {
+      if (this.politica(v.eu).completo && v.politica(this.eu).completo) this.rede.rastrear(v.perfis?.receber(docs, this.eu) ?? Promise.resolve());
+    }
   }
   async iniciar() {
     this.rede.salas.add(this);
@@ -1449,5 +1459,275 @@ describe('Contatos e conversas diretas', () => {
     expect(r.contatos).toBe(1); // só a Cida: a Bia (recusada depois do backup) continua como está
     expect(ana.contatos.registro(cida.eu)).toMatchObject({ status: 'recebido' });
     expect(ana.contatos.registro(bia.eu)).toMatchObject({ status: 'recusado' });
+  });
+});
+
+describe('correções: perfil, cargos, conflitos e persistência', () => {
+  const desligar = (app) => {
+    app.contatos?.destruir();
+    for (const g of app.grupos.values()) app.desconectar(g);
+  };
+
+  it('nome trocado enquanto o grupo sincroniza (backup restaurado) chega ao grupo quando a sincronização termina', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+    const codigo = await ana.exportarIdentidade();
+    desligar(ana);
+
+    const perfil = `teste-renomear-${n++}`;
+    const novo = rede.app(perfil);
+    await novo.iniciar();
+    await novo.restaurarIdentidade(codigo);
+    bia.desconectar(bia.grupos.get(g)); // ninguém online: o grupo fica esperando sincronizar
+    const recarregado = rede.app(perfil);
+    await recarregado.iniciar();
+    expect(recarregado.grupo(g).precisaSync).toBe(true);
+    await recarregado.definirNome('Ana Nova'); // publicarPerfil pula o grupo (ainda sincronizando)
+
+    bia.conectar(bia.grupos.get(g));
+    await rede.ocioso();
+    expect(recarregado.grupo(g).precisaSync).toBe(false);
+    expect(bia.grupo(g).estado.membros.get(ana.eu).nome).toBe('Ana Nova');
+  });
+
+  it('rebaixar um admin leva ateSeq (a última entrada dele que o dono viu)', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+    expect((await ana.definirCargo(g, bia.eu, 'admin')).dados).toEqual({ chave: bia.eu, cargo: 'admin' });
+    await bia.enviarMensagem(g, 'geral', 'oi');
+    await rede.ocioso();
+    const ultimo = ana.ultimoSeqConhecido(ana.grupos.get(g), bia.eu);
+    expect(ultimo).toBeGreaterThan(0);
+    expect((await ana.definirCargo(g, bia.eu, 'membro')).dados).toEqual({ chave: bia.eu, cargo: 'membro', ateSeq: ultimo });
+  });
+
+  it('entradas conflitantes (mesmo autor e seq): os dois lados ficam com a de menor id', async () => {
+    const { criarEntrada } = await import('../src/core/entrada.js');
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+    const original = await ana.enviarMensagem(g, 'geral', 'original');
+    await rede.ocioso();
+
+    // A Ana assina outra entrada com o mesmo seq; escolhe uma de id menor, para a Bia ter de trocar.
+    let outra = null;
+    for (let i = 0; !outra || outra.id > original.id; i++) {
+      outra = await criarEntrada(ana.chaves, { grupo: g, seq: original.seq, hlc: original.hlc, tipo: 'msg.criar', dados: { canal: 'geral', texto: `outra ${i}` } });
+    }
+    await bia.receber(g, [outra]);
+    await rede.ocioso(); // a Bia difunde a vencedora; a Ana troca a dela
+
+    const textos = (app) => app.grupo(g).estado.mensagens.get('geral').map((m) => m.texto);
+    expect(textos(bia)).toEqual([outra.dados.texto]);
+    expect(textos(ana)).toEqual([outra.dados.texto]);
+    for (const app of [ana, bia]) {
+      expect(app.grupos.get(g).entradas.filter((e) => e.autor === ana.eu && e.seq === original.seq)).toEqual([outra]);
+    }
+
+    // A perdedora chegando de novo não muda nada.
+    await bia.receber(g, [original]);
+    await rede.ocioso();
+    expect(textos(bia)).toEqual([outra.dados.texto]);
+  });
+
+  it('ao abrir a identidade, pede a proteção dos dados só se ainda não estiverem protegidos', async () => {
+    const rede = new RedeFalsa();
+    const perfil = `teste-persist-${n++}`;
+    const ana = rede.app(perfil);
+    await ana.iniciar();
+    await ana.definirNome('Ana');
+
+    let protegido = false;
+    const persist = vi.fn(async () => (protegido = true));
+    vi.stubGlobal('navigator', { userAgent: 'teste', storage: { persisted: async () => protegido, persist } });
+    try {
+      await rede.app(perfil).iniciar();
+      await rede.ocioso();
+      expect(persist).toHaveBeenCalledTimes(1);
+      await rede.app(perfil).iniciar();
+      await rede.ocioso();
+      expect(persist).toHaveBeenCalledTimes(1); // já protegido: não pede de novo
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('sincronização: índice em cache e reconstruções juntadas', () => {
+  /** Ana manda 30 mensagens com a Bia desconectada; devolve as entradas, para entregar à Bia à mão. */
+  async function bia30() {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+    bia.desconectar(bia.grupos.get(g));
+    const msgs = [];
+    for (let i = 0; i < 30; i++) msgs.push(await ana.enviarMensagem(g, 'geral', `m${String(i).padStart(2, '0')}`));
+    const notificadas = [];
+    bia.addEventListener('mensagem', (ev) => notificadas.push(ev.detail.m.texto));
+    const gb = bia.grupos.get(g);
+    gb.reconstruidoEm = Date.now(); // como no meio de uma sincronização: acabou de reconstruir
+    return { rede, ana, bia, g, gb, msgs, notificadas, textos: msgs.map((m) => m.dados.texto) };
+  }
+  /** 10 lotes, do mais novo para o mais antigo: a partir do 2º, cada um vem antes do anterior (fora de ordem). */
+  async function entregarAoContrario(bia, g, msgs) {
+    for (let i = 27; i >= 0; i -= 3) await bia.receber(g, msgs.slice(i, i + 3));
+  }
+
+  it('lotes fora de ordem viram uma reconstrução só; as notificações saem depois', async () => {
+    const { rede, bia, g, gb, msgs, notificadas, textos } = await bia30();
+    const depois = vi.spyOn(bia, 'recalcularDepois');
+    await entregarAoContrario(bia, g, msgs);
+    expect(depois).toHaveBeenCalledTimes(1); // o 1º lote, em ordem, aplicado na hora
+    expect(gb.reconstrucao).toBeTruthy();
+    expect(notificadas).toHaveLength(3);
+
+    await rede.ocioso();
+    expect(depois).toHaveBeenCalledTimes(2);
+    expect(gb.reconstrucao).toBeNull();
+    expect(bia.grupo(g).estado.mensagens.get('geral').map((m) => m.texto)).toEqual(textos);
+    expect(notificadas.sort()).toEqual(textos);
+  });
+
+  it('publicar durante a espera reconstrói na hora (o estado nunca fica para trás para quem age)', async () => {
+    const { bia, g, gb, msgs, notificadas, textos } = await bia30();
+    await entregarAoContrario(bia, g, msgs);
+    expect(gb.reconstrucao).toBeTruthy();
+    await bia.enviarMensagem(g, 'geral', 'resposta');
+    expect(gb.reconstrucao).toBeNull();
+    expect(bia.grupo(g).estado.mensagens.get('geral').map((m) => m.texto)).toEqual([...textos, 'resposta']);
+    expect(notificadas.sort()).toEqual(textos);
+  });
+
+  it('índice do grupo em cache: só é recalculado quando o log muda', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const g = await ana.criarGrupo('Turma');
+    const ga = ana.grupos.get(g);
+    const i1 = ana.indiceDoGrupo(ga);
+    expect(ana.indiceDoGrupo(ga)).toBe(i1);
+    await ana.enviarMensagem(g, 'geral', 'x');
+    const i2 = ana.indiceDoGrupo(ga);
+    expect(i2).not.toBe(i1);
+    expect(i2.resumo[ana.eu]).toBe(i1.resumo[ana.eu] + 1);
+    expect(i2).toEqual(indice(ga.entradas));
+  });
+});
+
+describe('perfil assinado entre grupos e contatos', () => {
+  const nomeEm = (app, g, pub) => app.grupo(g).estado.membros.get(pub)?.nome;
+
+  it('ao entrar e ao mudar, o perfil assinado chega aos membros; o log continua sendo publicado', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+    expect(bia.perfis.doc(ana.eu)).toMatchObject({ nome: 'Ana' });
+    expect(ana.perfis.doc(bia.eu)).toMatchObject({ nome: 'Bia' });
+
+    await ana.definirNome('Ana Nova');
+    await rede.ocioso();
+    expect(bia.perfis.doc(ana.eu).nome).toBe('Ana Nova');
+    expect(nomeEm(bia, g, ana.eu)).toBe('Ana Nova');
+    const doLog = bia.grupos.get(g).entradas.filter((e) => e.autor === ana.eu && e.tipo === 'perfil.definir').at(-1);
+    expect(doLog.dados.nome).toBe('Ana Nova');
+  });
+
+  it('um perfil mais novo que o log passa por cima dele; um perfil.definir mais novo volta a valer', async () => {
+    const { criarPerfil } = await import('../src/core/perfil.js');
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+
+    const doc = await criarPerfil(ana.chaves, Date.now() + 1000, { nome: 'Só no perfil' });
+    await bia.receberPerfis([doc], () => true);
+    const m = bia.grupo(g).estado.membros.get(ana.eu);
+    expect(m.nome).toBe('Só no perfil');
+    expect(m.log.nome).toBe('Ana');
+
+    await new Promise((r) => setTimeout(r, 1100));
+    await ana.publicar(g, 'perfil.definir', { nome: 'Do log' }); // log mais novo que o perfil
+    await rede.ocioso();
+    expect(nomeEm(bia, g, ana.eu)).toBe('Do log');
+    expect(bia.grupo(g).estado.membros.get(ana.eu).log).toBeNull();
+  });
+
+  it('repassa o perfil por outro grupo em que a pessoa está, mas não a quem não tem grupo com ela', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const caio = await pessoa(rede, 'Caio');
+    const davi = await pessoa(rede, 'Davi');
+    const g1 = await ana.criarGrupo('Um'); // Ana e Bia
+    await entrarAceito(rede, ana, bia, g1);
+    const g2 = await bia.criarGrupo('Dois'); // Bia, Caio e Ana
+    await entrarAceito(rede, bia, caio, g2);
+    await entrarAceito(rede, bia, ana, g2);
+    const g3 = await bia.criarGrupo('Três'); // Bia e Davi (sem a Ana)
+    await entrarAceito(rede, bia, davi, g3);
+
+    ana.desconectar(ana.grupos.get(g2)); // o Caio só fica sabendo da Ana pela Bia
+    await ana.definirNome('Ana Nova');
+    await rede.ocioso();
+    expect(caio.perfis.doc(ana.eu).nome).toBe('Ana Nova');
+    expect(nomeEm(caio, g2, ana.eu)).toBe('Ana Nova'); // o perfil.definir no grupo Dois ainda não chegou
+    expect(davi.perfis.doc(ana.eu)).toBeNull();
+  });
+
+  it('contatos: o perfil assinado vai pela conexão de contato, e o próprio só', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    await bia.contatos.adicionar(ana.contatos.cartao());
+    await rede.ocioso();
+    await ana.contatos.aceitar(bia.eu);
+    await rede.ocioso();
+    expect(bia.perfis.doc(ana.eu)).toMatchObject({ nome: 'Ana' });
+
+    await ana.definirDescricao('Oi, sou a Ana');
+    await rede.ocioso();
+    expect(bia.perfilDe(ana.eu)).toMatchObject({ nome: 'Ana', descricao: 'Oi, sou a Ana' });
+
+    // Um perfil de terceiro pela conexão de contato não é aceito.
+    const { criarPerfil } = await import('../src/core/perfil.js');
+    const cida = await pessoa(rede, 'Cida');
+    const deCida = await criarPerfil(cida.chaves, Date.now(), { nome: 'Cida' });
+    await bia.contatos.aoReceber(ana.eu, { t: 'c-perfil-doc', doc: deCida });
+    expect(bia.perfis.doc(cida.eu)).toBeNull();
+  });
+
+  it('o mesmo usuário em outro aparelho: o perfil mais novo é adotado aqui', async () => {
+    const rede = new RedeFalsa();
+    const ana = await pessoa(rede, 'Ana');
+    const bia = await pessoa(rede, 'Bia');
+    const g = await ana.criarGrupo('Turma');
+    await entrarAceito(rede, ana, bia, g);
+    const codigo = await ana.exportarIdentidade();
+
+    const perfil = `teste-outro-aparelho-${n++}`;
+    const novo = rede.app(perfil);
+    await novo.iniciar();
+    await novo.restaurarIdentidade(codigo);
+    const outro = rede.app(perfil);
+    await outro.iniciar();
+    await rede.ocioso();
+    expect(outro.grupo(g).precisaSync).toBe(false);
+
+    await outro.definirNome('Ana do celular');
+    await rede.ocioso();
+    expect(ana.nome).toBe('Ana do celular');
+    expect((await ana.db.identidade.get('eu')).nome).toBe('Ana do celular');
   });
 });

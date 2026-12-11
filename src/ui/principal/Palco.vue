@@ -49,7 +49,8 @@ const quadros = doApp(() => {
     const eu = p.chave === 'eu';
     // Sem câmera, o quadro leva o fundo do perfil da pessoa (como no cartão de perfil); sem fundo, a cor dela.
     const meta = cam ? null : eu ? app.fundo : (estado?.membros.get(p.autor)?.fundo ?? null);
-    const url = meta ? urlDaFoto(app, voz.grupo, meta, eu ? null : p.autor) : null;
+    // Até a imagem chegar, a miniatura do perfil assinado (rascunho), se houver.
+    const url = meta ? (urlDaFoto(app, voz.grupo, meta, eu ? null : p.autor) ?? meta.mini ?? null) : null;
     return {
       fundo: cam
         ? null

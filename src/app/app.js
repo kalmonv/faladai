@@ -12,6 +12,9 @@ import {
 import { mencionaA, textoSimples } from '../core/mencoes.js';
 import { curta } from '../core/identidade.js';
 import { politica, entradasVisiveis } from '../core/acesso.js';
+import { indice } from '../core/sync.js';
+import { criarPerfil, miniValida } from '../core/perfil.js';
+import { Perfis } from './perfis.js';
 import { exportarBackup, importarBackup } from '../core/backup.js';
 import { cifrarChave, decifrarChave } from '../core/cofre.js';
 import { gerarArquivoBackup, lerArquivoBackup, MAX_REGISTRO_CIFRADO } from '../core/backupCompleto.js';
@@ -46,6 +49,9 @@ async function comTrava(nome, fn) {
 // Grupos com pelo menos tantas entradas guardam uma fotografia do estado (abrem sem reprocessar o log).
 const FOTOGRAFIA_MIN = 500;
 const FOTOGRAFIA_ESPERA_MS = 20_000;
+// Reconstruções do estado mais próximas que a janela (sincronização em lotes) são juntadas numa só, adiada.
+const JANELA_RECONSTRUCAO_MS = 1000;
+const ESPERA_RECONSTRUCAO_MS = 150;
 // Depois de revogar o convite, o segredo antigo continua aberto (só para membros) por este tempo.
 const SEGREDO_ANTIGO_MS = 30 * 24 * 3600_000;
 const HASH_RE_CARTAO = /^[A-Za-z0-9_-]{43}$/;
@@ -92,6 +98,11 @@ export class App extends EventTarget {
     this.voz = new Voz(this);
     this.voz.addEventListener('mudou', () => this.avisar());
     this.config.addEventListener('mudou', () => this.avisar());
+    // Perfis assinados (o meu e os dos outros), com validade: app/perfis.js.
+    this.perfis = new Perfis(this);
+    this.perfis.addEventListener('mudou', (ev) => this.aoMudarPerfis(ev.detail.pubs));
+    this.meuDocId = null; // id do último perfil que assinei (ou adotei), para reconhecer um mais novo meu
+    this.cacheMembrosPerfil = new WeakMap(); // estado -> Set de membros aceitos (troca de perfis)
   }
 
   get eu() {
@@ -106,6 +117,7 @@ export class App extends EventTarget {
    */
   async iniciar() {
     await this.config.carregar();
+    await this.perfis.carregar();
     // Primeira vez com contagem de não lidas: o que já existia conta como lido.
     if (this.config.get('lidasDesde') == null) await this.config.definir({ lidasDesde: Date.now() });
     const reg = await this.db.identidade.get('eu');
@@ -128,9 +140,13 @@ export class App extends EventTarget {
     this.chaves = await carregarChaves({ pub, priv });
     this.privAberta = priv; // para backups e para trocar a senha (só na memória)
     this.bloqueado = null;
+    this.garantirPersistencia().catch(() => {});
+    this.meuDocId = this.perfis.doc(pub)?.id ?? null;
     // Contatos antes dos grupos: a sala de uma conversa direta usa a conexão do contato.
     await this.carregarContatos();
     for (const g of await this.db.grupos.toArray()) await this.abrirGrupo(g);
+    this.perfis.iniciar();
+    this.emSegundoPlano(() => this.garantirDocPerfil());
     this.contatos?.iniciar().catch((err) => console.warn('[app] contatos', err));
     this.avisar();
   }
@@ -181,6 +197,7 @@ export class App extends EventTarget {
   /** Apaga este perfil inteiro do aparelho (identidade, grupos, anexos). O app precisa ser recarregado. */
   async apagarPerfil() {
     await this.voz.sair();
+    this.perfis.destruir();
     this.contatos?.destruir();
     this.contatos = null;
     for (const g of this.grupos.values()) this.desconectar(g);
@@ -208,6 +225,8 @@ export class App extends EventTarget {
     this.privAberta = reg.priv;
     this.nome = nome;
     await this.carregarContatos();
+    this.perfis.iniciar();
+    await this.garantirDocPerfil();
     this.contatos?.iniciar().catch((err) => console.warn('[app] contatos', err));
     this.avisar();
   }
@@ -226,19 +245,167 @@ export class App extends EventTarget {
     return {
       nome: this.nome,
       ...(this.foto && { foto: this.foto }),
-      ...(this.fundo && { fundo: this.fundo }),
+      // Sem a miniatura: ela só vai no perfil assinado (o log fica pequeno, e é para sempre).
+      ...(this.fundo && { fundo: { hash: this.fundo.hash, mime: this.fundo.mime, tamanho: this.fundo.tamanho } }),
       ...(this.descricao && { descricao: this.descricao }),
       ...(this.ehNo && { no: true }),
     };
   }
 
-  /** Publica o perfil em todos os grupos em que sou membro aceito (e avisa os contatos conectados). */
+  /**
+   * Publica o perfil: assina um documento novo (que vale em todos os grupos e contatos de uma vez) e,
+   * durante a transição, também o perfil.definir em cada grupo em que sou membro aceito (versões antigas
+   * só conhecem esse).
+   */
   async publicarPerfil() {
+    await this.publicarDocPerfil();
     this.contatos?.anunciarPerfil();
     for (const g of this.grupos.values()) {
       if (!g.precisaSync && g.meuStatus === 'aceito') await this.publicar(g.id, 'perfil.definir', this.dadosPerfil());
     }
     this.avisar();
+  }
+
+  // ---------- perfil assinado (core/perfil.js, app/perfis.js) ----------
+
+  /** Assina um perfil novo com o que tenho agora e manda aos membros conectados dos meus grupos. */
+  async publicarDocPerfil() {
+    if (!this.chaves || !this.nome) return null;
+    const anterior = this.perfis.doc(this.eu);
+    const versao = Math.max(Date.now(), (anterior?.versao ?? 0) + 1);
+    const doc = await criarPerfil(this.chaves, versao, { nome: this.nome, descricao: this.descricao, foto: this.foto, fundo: this.fundo });
+    this.meuDocId = doc.id;
+    await this.perfis.guardarMeu(doc);
+    for (const g of this.grupos.values()) {
+      g.sala?.difundirPerfis?.([doc]);
+      g.salaAntiga?.difundirPerfis?.([doc]);
+    }
+    this.aoMudarPerfis([this.eu]);
+    return doc;
+  }
+
+  /**
+   * Sem perfil assinado ainda (identidade de antes desta versão): assina um. Não enquanto algum grupo espera
+   * sincronizar (identidade restaurada de backup): um perfil meu mais novo, de outro aparelho, pode estar a
+   * caminho, e o daqui (do backup) passaria por cima dele. liberarEnvio chama de novo.
+   */
+  async garantirDocPerfil() {
+    if (!this.chaves || !this.nome || this.perfis.doc(this.eu)) return;
+    if ([...this.grupos.values()].some((g) => g.precisaSync)) return;
+    await this.publicarDocPerfil();
+    this.contatos?.anunciarPerfil();
+  }
+
+  /**
+   * Perfis assinados recebidos (de uma sala ou de um contato). `permitido(autor)`: só de quem tem contexto
+   * comigo por onde chegou. Os que forem novos aqui são repassados aos outros membros dos grupos em que a
+   * pessoa está (cada peer repassa um perfil uma vez só: quando ele é novo para ele).
+   */
+  async receberPerfis(docs, permitido) {
+    const novos = await this.perfis.receber(docs, permitido);
+    for (const d of novos) {
+      if (d.autor === this.eu && d.id !== this.meuDocId) await this.adotarMeuPerfil(d);
+      for (const g of this.grupos.values()) {
+        if (g.meuStatus !== 'aceito' || !this.membrosDoGrupo(g).has(d.autor)) continue;
+        g.sala?.difundirPerfis?.([d]);
+        g.salaAntiga?.difundirPerfis?.([d]);
+      }
+    }
+    return novos;
+  }
+
+  /** Um perfil meu mais novo, assinado em outro aparelho com a mesma identidade: passa a valer aqui. */
+  async adotarMeuPerfil(d) {
+    this.meuDocId = d.id;
+    Object.assign(this, { nome: d.nome, foto: d.foto, fundo: d.fundo, descricao: d.descricao });
+    await this.db.identidade.update('eu', { nome: d.nome, foto: d.foto, fundo: d.fundo, descricao: d.descricao });
+    this.imagensDoPerfil = !!(d.foto || d.fundo); // as imagens que faltarem aqui são buscadas nos grupos
+    this.contatos?.anunciarPerfil();
+  }
+
+  /** Membros aceitos do grupo: com quem troco perfis por ele, e de quem aceito perfis vindos dele. */
+  membrosDoGrupo(g) {
+    const s = g.estado;
+    let r = this.cacheMembrosPerfil.get(s);
+    if (!r) {
+      r = new Set();
+      if (s.pronto) for (const pub of s.membros.keys()) if (statusDe(s, pub) === 'aceito') r.add(pub);
+      this.cacheMembrosPerfil.set(s, r);
+    }
+    return r;
+  }
+
+  /**
+   * Sobrepõe, no estado do grupo, nome, foto, fundo e descrição do perfil assinado quando ele é mais novo
+   * que o último perfil.definir do log (m.perfilEm). Os valores do log ficam em m.log, para voltar a eles
+   * se o perfil assinado sair (validade). Toda a interface lê o estado do grupo, então mostra o mesmo perfil
+   * em todo lugar. Devolve true se mudou algo (g.estado vira um objeto novo, para a interface perceber).
+   */
+  aplicarPerfis(g, pubs = null) {
+    const s = g.estado;
+    if (!s.pronto) return false;
+    let mudou = false;
+    for (const pub of pubs ?? [...s.membros.keys()]) {
+      const m = s.membros.get(pub);
+      if (!m) continue;
+      const log = m.log ?? { nome: m.nome, foto: m.foto ?? null, fundo: m.fundo ?? null, descricao: m.descricao ?? null };
+      const p = this.perfis.de(pub);
+      // versao 0 (perfil sem assinatura, de versão antiga) nunca passa por cima do log.
+      const usar = p?.nome && p.versao > (m.perfilEm ? lerHlc(m.perfilEm).ms : 0) ? p : null;
+      const alvo = usar
+        ? { nome: usar.nome, foto: usar.foto, fundo: usar.fundo, descricao: usar.descricao, log }
+        : { ...log, log: null };
+      const antes = [m.nome, m.foto ?? null, m.fundo ?? null, m.descricao ?? null, m.log ?? null];
+      if (JSON.stringify(antes) === JSON.stringify([alvo.nome, alvo.foto, alvo.fundo, alvo.descricao, alvo.log])) continue;
+      s.membros.set(pub, { ...m, ...alvo });
+      mudou = true;
+    }
+    if (mudou) g.estado = { ...s, versao: (s.versao ?? 0) + 1 };
+    return mudou;
+  }
+
+  /** Perfis mudaram (chegou um novo, ou a validade tirou alguns: pubs vazio): reaplica nos grupos. */
+  aoMudarPerfis(pubs) {
+    const alvo = pubs?.length ? pubs : null;
+    for (const g of this.grupos.values()) {
+      const lista = alvo && alvo.filter((p) => g.estado.membros?.has(p));
+      if (alvo && !lista.length) continue;
+      this.aplicarPerfis(g, lista);
+    }
+    this.avisar();
+  }
+
+  /** Quem está conectado comigo agora (salas e contatos): renova a validade do perfil deles. */
+  quemEstaOnline() {
+    const pubs = new Set(this.contatos?.rede?.conectados?.() ?? []);
+    for (const g of this.grupos.values()) for (const pub of g.sala?.online ?? []) pubs.add(pub);
+    return pubs;
+  }
+
+  /** Hashes de imagens de perfil ainda em uso fora da tabela de perfis: as minhas e as dos membros dos grupos. */
+  imagensDePerfilEmUso() {
+    const hashes = [];
+    const add = (f) => f?.hash && hashes.push(f.hash);
+    add(this.foto);
+    add(this.fundo);
+    for (const g of this.grupos.values()) {
+      for (const m of g.estado.membros?.values() ?? []) for (const f of [m.foto, m.fundo, m.log?.foto, m.log?.fundo]) add(f);
+    }
+    return hashes;
+  }
+
+  /**
+   * Foto ou fundo de perfil: do banco, de quem estiver online no grupo, ou do próprio `pub` pela conexão de
+   * contato (conferidos pelo hash). O que for baixado fica com origem 'perfil' (limpo pela validade).
+   */
+  async obterImagemPerfil(grupoId, meta, pub = null) {
+    const local = await this.arquivoLocal(meta.hash);
+    if (local?.blob) return local.blob;
+    let blob = null;
+    if (grupoId) blob = await this.obterArquivo(grupoId, { hash: meta.hash, mime: meta.mime, tamanho: meta.tamanho, nome: 'foto-perfil' }).catch(() => null);
+    if (!blob && pub) blob = await this.contatos?.baixarFoto(pub, meta);
+    if (blob && (await this.arquivoLocal(meta.hash))?.origem === 'baixado') await this.db.arquivos.update(meta.hash, { origem: 'perfil' });
+    return blob ?? null;
   }
 
   /**
@@ -263,14 +430,15 @@ export class App extends EventTarget {
    * Fundo do cartão de perfil: a imagem vai como está (GIF animado inclusive, sem SVG), até MAX_FUNDO, ou
    * null para tirar. Guardada e baixada pelos outros como a foto.
    */
-  async definirFundo(imagem) {
+  async definirFundo(imagem, { mini = null } = {}) {
     let fundo = null;
     if (imagem) {
       if (!mimeFundoValido(imagem.type)) throw new Error('Escolha um arquivo de imagem (PNG, JPEG, GIF, WebP…)');
       if (imagem.size > MAX_FUNDO) throw new Error(`Imagem grande demais: o fundo pode ter até ${TEXTO_MAX_FUNDO}.`);
       const hash = await hashDe(imagem);
       await this.db.arquivos.put({ hash, blob: imagem, mime: imagem.type, nome: 'fundo-perfil', origem: 'enviado' });
-      fundo = { hash, mime: imagem.type, tamanho: imagem.size };
+      // mini: miniatura (ui/fotos.js gerarMini), mostrada como rascunho enquanto o fundo chega aos outros.
+      fundo = { hash, mime: imagem.type, tamanho: imagem.size, ...(miniValida(mini) && { mini }) };
     }
     this.fundo = fundo;
     await this.db.identidade.update('eu', { fundo });
@@ -494,16 +662,15 @@ export class App extends EventTarget {
         if (mg.dm) res.conversas++;
         else res.grupos++;
       }
-      const novas = await inserirEntradas(this.db, mg.id, validas);
+      const conflitos = { removidas: [], reenviar: [] };
+      const novas = await inserirEntradas(this.db, mg.id, validas, conflitos);
       res.entradas += novas.length;
 
       if (res.recarregar) continue; // o app vai recarregar e abrir tudo do banco
       const g = this.grupos.get(mg.id);
       if (g) {
-        for (const e of novas) {
-          this.relogio.observar(e.hlc);
-          g.entradas.push(e);
-        }
+        for (const e of novas) this.relogio.observar(e.hlc);
+        this.aplicarConflitos(g, novas, conflitos);
         if (novas.length) this.recalcular(g);
       } else {
         await this.abrirGrupo(await this.db.grupos.get(mg.id));
@@ -691,6 +858,15 @@ export class App extends EventTarget {
       // Sem autor = tudo (uso interno). Para um peer, só o que a política permite ele ver.
       obterEntradas: async (autor) =>
         autor == null || politica(g.estado, this.eu, autor).completo ? g.entradas : entradasVisiveis(g.entradas, autor),
+      // O mesmo recorte, já resumido: membros aceitos (quase todos) usam o índice em cache do grupo.
+      obterIndice: async (autor) =>
+        autor == null || politica(g.estado, this.eu, autor).completo ? this.indiceDoGrupo(g) : indice(entradasVisiveis(g.entradas, autor)),
+      // Perfis assinados: só os de membros aceitos deste grupo, nos dois sentidos.
+      perfis: {
+        resumo: () => this.perfis.resumo(this.membrosDoGrupo(g)),
+        maisNovosQue: (r) => this.perfis.maisNovosQue(this.membrosDoGrupo(g), r),
+        receber: (docs) => this.receberPerfis(docs, (pub) => this.membrosDoGrupo(g).has(pub)),
+      },
       receber: (lista) => this.receber(g.id, lista),
       status: this.config.get('status'),
       obterArquivo: (hash) => this.arquivoLocal(hash),
@@ -776,6 +952,7 @@ export class App extends EventTarget {
     g.precisaSync = false;
     await this.db.grupos.update(g.id, { precisaSync: false });
     this.recalcular(g);
+    this.emSegundoPlano(() => this.garantirDocPerfil()); // adiado enquanto o grupo sincronizava
     this.avisar();
   }
 
@@ -809,15 +986,35 @@ export class App extends EventTarget {
     if (!g) return;
     const validas = [];
     for (const e of lista) if (await validarEntrada(e, grupoId)) validas.push(e);
-    const novas = await inserirEntradas(this.db, grupoId, validas);
+    const conflitos = { removidas: [], reenviar: [] };
+    const novas = await inserirEntradas(this.db, grupoId, validas, conflitos);
+    const trocou = this.aplicarConflitos(g, novas, conflitos);
     if (!novas.length) return;
-    for (const e of novas) {
-      this.relogio.observar(e.hlc);
-      g.entradas.push(e);
-    }
-    this.recalcular(g, novas);
-    this.avisarMensagens(g, novas);
+    for (const e of novas) this.relogio.observar(e.hlc);
+    // Entrada trocada por outra: o estado antigo pode depender dela, então reprocessa o log todo.
+    // Adiada (sincronização em lotes): as notificações saem quando a reconstrução acontecer.
+    if (this.recalcular(g, trocou ? null : novas, { adiavel: true })) this.avisarMensagens(g, novas);
+    else g.reconstrucao?.novas.push(...novas);
     this.avisar();
+  }
+
+  /**
+   * Leva para a memória o resultado de inserirEntradas: acrescenta as novas a g.entradas e, se houve
+   * conflito (mesmo autor e seq), tira as perdedoras, descarta a fotografia do estado (que só confere
+   * contagens e não perceberia a troca) e difunde as vencedoras. Devolve true se alguma entrada saiu.
+   */
+  aplicarConflitos(g, novas, conflitos) {
+    g.entradas.push(...novas);
+    if (conflitos.reenviar.length) {
+      g.sala?.difundir(conflitos.reenviar);
+      g.salaAntiga?.difundir(conflitos.reenviar);
+    }
+    if (!conflitos.removidas.length) return false;
+    const saem = new Set(conflitos.removidas);
+    g.entradas = g.entradas.filter((e) => !saem.has(e.id));
+    g.fotoTotal = 0;
+    this.db.fotos.delete(g.id).catch(() => {});
+    return true;
   }
 
   /**
@@ -841,8 +1038,60 @@ export class App extends EventTarget {
    * Atualiza o estado do grupo. Com `novas` (as entradas que acabaram de chegar), tenta aplicá-las
    * sobre o estado atual; se não der (ex.: entrada de membros, ou chegou fora de ordem), reprocessa o log.
    */
-  recalcular(g, novas = null) {
-    g.estado = (novas && g.estado.pronto && avancarEstado(g.estado, novas)) || construirEstado(g.id, g.entradas);
+  recalcular(g, novas = null, { adiavel = false } = {}) {
+    let notificar = null;
+    if (g.reconstrucao) {
+      if (adiavel) return false; // a reconstrução agendada inclui estas (já estão em g.entradas)
+      notificar = this.encerrarReconstrucao(g);
+      novas = null; // o estado ficou para trás: só reprocessando o log todo
+    }
+    let estado = novas && g.estado.pronto ? avancarEstado(g.estado, novas) : null;
+    if (!estado) {
+      // Sincronização chegando em lotes, vários fora de ordem: em vez de reprocessar o log a cada lote,
+      // junta numa reconstrução só, logo adiante.
+      if (adiavel && Date.now() - (g.reconstruidoEm ?? 0) < JANELA_RECONSTRUCAO_MS) {
+        this.agendarReconstrucao(g);
+        return false;
+      }
+      estado = construirEstado(g.id, g.entradas);
+      g.reconstruidoEm = Date.now();
+    }
+    g.estado = estado;
+    if (notificar?.length) this.avisarMensagens(g, notificar);
+    this.recalcularDepois(g);
+    return true;
+  }
+
+  /** Agenda a reconstrução do estado de `g` (recalcular a faz e cancela o agendamento). */
+  agendarReconstrucao(g) {
+    let fim;
+    const promessa = new Promise((r) => (fim = r));
+    const timer = setTimeout(() => {
+      if (this.grupos.get(g.id) === g && g.reconstrucao?.timer === timer) {
+        this.recalcular(g);
+        this.avisar();
+      }
+      fim();
+    }, ESPERA_RECONSTRUCAO_MS);
+    timer.unref?.();
+    g.reconstrucao = { timer, fim, novas: [] };
+    // Conta como tarefa em segundo plano: ocioso() (testes, nó) espera por ela.
+    this.tarefas.add(promessa);
+    promessa.finally(() => this.tarefas.delete(promessa));
+  }
+
+  /** Cancela a reconstrução agendada; devolve as entradas que esperavam por ela (para notificar). */
+  encerrarReconstrucao(g) {
+    const r = g.reconstrucao;
+    g.reconstrucao = null;
+    clearTimeout(r.timer);
+    r.fim();
+    return r.novas;
+  }
+
+  /** O que depende do estado novo: pedidos automáticos, perfil, política da sala, voz, troca de convite. */
+  recalcularDepois(g) {
+    this.aplicarPerfis(g);
     this.agendarFotografia(g);
     const s = g.estado;
     const antes = g.meuStatus;
@@ -856,15 +1105,19 @@ export class App extends EventTarget {
         this.emSegundoPlano(() => this.pedirEntrada(g.id));
       }
       // Ao terminar de sincronizar um grupo em que entramos, publica nosso apelido.
-      // Também quando minha foto mudou enquanto este grupo estava fora de alcance.
-      const meu = s.membros.get(this.eu);
+      // Também quando meu perfil mudou enquanto este grupo estava fora de alcance (publicarPerfil pula
+      // grupos ainda sincronizando).
+      // O que o LOG diz de mim (sem o perfil assinado por cima): é o log que versões antigas leem.
+      const euNoGrupo = s.membros.get(this.eu);
+      const meu = euNoGrupo?.log ?? euNoGrupo;
       // Só o que tenho aqui (um backup restaurado não traz foto nem fundo: não apaga os dos grupos).
-      const fotoDesatualizada =
+      const perfilDesatualizado =
+        (!!meu?.nome && meu.nome !== this.nome) ||
         (!!this.foto && meu?.foto?.hash !== this.foto.hash) ||
         (!!this.fundo && meu?.fundo?.hash !== this.fundo.hash) ||
         (!!this.descricao && meu?.descricao !== this.descricao);
       if (this.imagensDoPerfil && !g.precisaSync && g.meuStatus === 'aceito') this.emSegundoPlano(() => this.recuperarImagensDoPerfil(g));
-      if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && (!meu?.nome || fotoDesatualizada || (this.ehNo && !meu?.no))) {
+      if (g.meuStatus === 'aceito' && !g.perfilEnviado && this.nome && (!meu?.nome || perfilDesatualizado || (this.ehNo && !euNoGrupo?.no))) {
         g.perfilEnviado = true;
         this.emSegundoPlano(() => this.publicar(g.id, 'perfil.definir', this.dadosPerfil()));
       }
@@ -884,6 +1137,19 @@ export class App extends EventTarget {
       g.sala?.ressincronizar?.();
       g.salaAntiga?.ressincronizar?.();
     }
+  }
+
+  /**
+   * Resumo de sincronização do grupo (core/sync.js indice), em cache: é pedido a cada 30 s por peer e só
+   * muda quando g.entradas muda. g.entradas só cresce por push, ou é trocada por outra lista (conflitos),
+   * então lista e tamanho iguais garantem o mesmo conteúdo.
+   */
+  indiceDoGrupo(g) {
+    const c = g.indice;
+    if (c && c.lista === g.entradas && c.n === g.entradas.length) return c.valor;
+    const valor = indice(g.entradas);
+    g.indice = { lista: g.entradas, n: g.entradas.length, valor };
+    return valor;
   }
 
   /** Salva uma fotografia do estado de grupos grandes, no máximo de tempos em tempos. */
@@ -940,7 +1206,9 @@ export class App extends EventTarget {
   async definirCargo(grupoId, chave, cargo) {
     const g = this.grupos.get(grupoId);
     if (!g || g.estado.dono !== this.eu) throw new Error('Só o dono do grupo define admins');
-    return this.publicar(grupoId, 'membro.cargo', { chave, cargo });
+    // Rebaixar leva ateSeq (como banir): moderações do ex-admin com seq maior não valem, mesmo com data antiga.
+    const extra = cargo === 'membro' ? { ateSeq: this.ultimoSeqConhecido(g, chave) } : {};
+    return this.publicar(grupoId, 'membro.cargo', { chave, cargo, ...extra });
   }
 
   /** Só o dono: liga/desliga a aprovação de novos membros. */
@@ -1212,6 +1480,18 @@ export class App extends EventTarget {
   }
 
   /**
+   * Ao abrir a identidade: se os dados ainda não estão protegidos, pede a proteção. Chrome e Safari decidem
+   * sozinhos (uso do site, app instalado), sem perguntar; o Firefox pergunta uma vez e lembra a resposta.
+   * Sem isso, o navegador pode apagar tudo (identidade, grupos, mensagens) quando o disco aperta.
+   */
+  async garantirPersistencia() {
+    const st = globalThis.navigator?.storage;
+    if (!st?.persist || !st.persisted) return null;
+    if (await st.persisted()) return true;
+    return st.persist();
+  }
+
+  /**
    * Apaga só os anexos baixados de outros (podem ser baixados de novo de quem estiver online).
    * Os enviados por este aparelho ficam: podem ser a única cópia.
    */
@@ -1399,7 +1679,8 @@ export class App extends EventTarget {
   perfilDe(pub, grupoId = null) {
     const souEu = pub === this.eu;
     const r = this.contatos?.registro(pub) ?? null;
-    const visto = this.contatos?.perfilVisto(pub) ?? { nome: null, foto: null, fundo: null, descricao: null };
+    // Fora dos grupos: o perfil guardado (assinado, ou o legado), senão o que os contatos sabem.
+    const visto = this.perfis.de(pub) ?? this.contatos?.perfilVisto(pub) ?? { nome: null, foto: null, fundo: null, descricao: null };
     const comuns = [...this.grupos.values()].filter(
       (g) => !g.dm && g.estado.pronto && g.meuStatus === 'aceito' && statusDe(g.estado, pub) === 'aceito' && g.estado.membros.has(pub),
     );

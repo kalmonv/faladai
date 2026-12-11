@@ -1,6 +1,7 @@
 // Fotos de perfil: reduzir antes de enviar e obter a URL para exibir.
 
 import { shallowReactive } from 'vue';
+import { miniValida } from '../core/perfil.js';
 
 const LADO = 128;
 
@@ -38,11 +39,29 @@ export function urlDaFoto(app, grupoId, foto, pub = null) {
   if (ultima && Date.now() - ultima < 30_000) return null;
   tentativas.set(foto.hash, Date.now());
   (async () => {
-    const local = await app.arquivoLocal(foto.hash);
-    let blob = local?.blob ?? null;
-    if (!blob && grupoId) blob = await app.obterArquivo(grupoId, { ...foto, nome: 'foto-perfil' }).catch(() => null);
-    if (!blob && pub) blob = await app.contatos?.baixarFoto(pub, foto);
+    const blob = await app.obterImagemPerfil(grupoId, foto, pub);
     if (blob) urls.set(foto.hash, URL.createObjectURL(blob));
   })().catch(() => {});
   return null;
+}
+
+/**
+ * Miniatura do fundo (rascunho mostrado enquanto a imagem chega): o primeiro quadro reduzido a poucos
+ * pixels, em data URL WebP (JPEG se o navegador não gerar WebP). Vai no perfil assinado; null se não der.
+ */
+export async function gerarMini(arquivo, lado = 16) {
+  try {
+    const img = await createImageBitmap(arquivo);
+    const escala = lado / Math.max(img.width, img.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * escala));
+    canvas.height = Math.max(1, Math.round(img.height * escala));
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    img.close?.();
+    const webp = canvas.toDataURL('image/webp', 0.6);
+    const url = webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.6);
+    return miniValida(url) ? url : null;
+  } catch {
+    return null;
+  }
 }

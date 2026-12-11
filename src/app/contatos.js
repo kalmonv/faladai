@@ -155,7 +155,11 @@ export class Contatos extends EventTarget {
   lista() {
     return [...this.registros.values()]
       .filter((r) => r.status !== 'recusado')
-      .map((r) => ({ ...r, conectado: !!this.rede?.conectado(r.pub) }));
+      .map((r) => {
+        // Nome e foto do perfil guardado (o mais novo, mesmo que tenha chegado por um grupo).
+        const p = this.app.perfis?.de(r.pub);
+        return { ...r, ...(p && { nome: p.nome ?? r.nome, foto: p.foto }), conectado: !!this.rede?.conectado(r.pub) };
+      });
   }
 
   get pedidosRecebidos() {
@@ -283,7 +287,11 @@ export class Contatos extends EventTarget {
   }
 
   mandarPerfil(pub) {
-    const { nome, foto = null, fundo = null, descricao = null } = this.app;
+    // O assinado primeiro (versões novas ficam com ele); c-perfil para as versões antigas.
+    const doc = this.app.perfis?.doc(this.app.eu);
+    if (doc) this.rede?.mandar(pub, { t: 'c-perfil-doc', doc });
+    const { nome, foto = null, descricao = null } = this.app;
+    const fundo = this.app.fundo ? { hash: this.app.fundo.hash, mime: this.app.fundo.mime, tamanho: this.app.fundo.tamanho } : null;
     this.rede?.mandar(pub, { t: 'c-perfil', nome, foto, fundo, descricao });
   }
 
@@ -304,6 +312,11 @@ export class Contatos extends EventTarget {
   async aoReceber(pub, d) {
     if (this.registros.get(pub)?.status === 'recusado') return;
     if (d.t === 'c-perfil') return this.aoReceberPerfil(pub, d);
+    // Perfil assinado: pela conexão de contato, só o da própria pessoa (não repasso perfis de terceiros aqui).
+    if (d.t === 'c-perfil-doc') {
+      await this.app.receberPerfis?.([d.doc], (autor) => autor === pub);
+      return this.mudou();
+    }
     if (d.t === 'c-foto-pedir') return this.servirFoto(pub, d.hash);
     if (d.t === 'c-foto') return this.aoReceberFoto(d);
     if (d.t !== 'c-pedido' && d.t !== 'c-ola') return;
@@ -366,6 +379,8 @@ export class Contatos extends EventTarget {
       descricao: descricaoValida(d.descricao),
     };
     this.perfis.set(pub, perfil);
+    // Sem assinatura: vale só aqui (app/perfis.js), e um perfil assinado da pessoa passa por cima.
+    if (perfil.nome) await this.app.perfis?.receberLegado(pub, perfil);
     const r = this.registros.get(pub);
     // Guarda no registro (para mostrar o cartão com a pessoa offline).
     if (r && (r.nome !== (perfil.nome ?? r.nome) || r.foto?.hash !== perfil.foto?.hash || r.fundo?.hash !== perfil.fundo?.hash || (r.descricao ?? null) !== perfil.descricao)) {
@@ -395,7 +410,8 @@ export class Contatos extends EventTarget {
       return;
     }
     if (blob.size !== espera.tamanho || (await hashDe(blob)) !== d.hash) return; // não confere: continua esperando outra
-    await this.db.arquivos.put({ hash: d.hash, blob, mime: d.mime, nome: 'foto-perfil', origem: 'baixado' });
+    // origem 'perfil': sai sozinha quando nenhum perfil conhecido a usar mais (app/perfis.js).
+    await this.db.arquivos.put({ hash: d.hash, blob, mime: d.mime, nome: 'foto-perfil', origem: 'perfil' });
     clearTimeout(espera.timer);
     this.fotos.delete(d.hash);
     espera.resolve(blob);
@@ -403,7 +419,8 @@ export class Contatos extends EventTarget {
 
   /** Baixa a foto (ou o fundo) de `pub` pela conexão com ele (se houver). Resolve com o Blob ou null. */
   baixarFoto(pub, foto, espera = ESPERA_FOTO_MS) {
-    foto = fotoValida(foto) ?? fundoValido(foto);
+    // fotoValida devolve false (não null) para o que não é foto, como um fundo GIF: por isso ||, não ??.
+    foto = fotoValida(foto) || fundoValido(foto);
     if (!foto || !this.rede?.conectado(pub)) return Promise.resolve(null);
     const existente = this.fotos.get(foto.hash);
     if (existente) return existente.promessa;
@@ -421,6 +438,8 @@ export class Contatos extends EventTarget {
 
   /** O que sei do perfil de `pub` pelos contatos: o que ele mandou, ou o que ficou guardado no registro. */
   perfilVisto(pub) {
+    const guardado = this.app.perfis?.de(pub);
+    if (guardado) return guardado;
     const p = this.perfis.get(pub);
     const r = this.registros.get(pub);
     const de = p ?? r;

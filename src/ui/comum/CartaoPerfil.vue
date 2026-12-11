@@ -14,10 +14,11 @@ const { app } = usarApp();
 const aberto = computed(() => perfilAberto.value);
 const p = doApp(() => (aberto.value ? app.perfilDe(aberto.value.pub, aberto.value.grupo) : null));
 const previa = computed(() => !!aberto.value?.cartao);
-// Fundo: baixado como a foto (do grupo, ou pela conexão de contato); até chegar, a faixa na cor da pessoa.
+// Fundo: baixado como a foto (do grupo, ou pela conexão de contato); até chegar, a miniatura que vem no
+// perfil assinado (um rascunho borrado) ou, sem ela, a faixa na cor da pessoa.
 const urlFundo = doApp(() => {
   const x = p.value;
-  return x?.fundo ? urlDaFoto(app, x.grupoFoto, x.fundo, x.souEu ? null : x.pub) : null;
+  return x?.fundo ? (urlDaFoto(app, x.grupoFoto, x.fundo, x.souEu ? null : x.pub) ?? x.fundo.mini ?? null) : null;
 });
 
 function fechar() {

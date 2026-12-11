@@ -34,7 +34,7 @@ export const MIMES_SOM = ['audio/mpeg', 'audio/ogg', 'audio/webm', 'audio/wav', 
 export const emojiValido = (s) =>
   typeof s === 'string' && s.length >= 1 && s.length <= 16 && !/\s/u.test(s) && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s);
 
-const nomeValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_NOME;
+export const nomeValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_NOME;
 const textoValido = (s) => typeof s === 'string' && s.trim().length > 0 && s.length <= MAX_TEXTO;
 
 /** Foto de perfil: só metadados, como um anexo. null/ausente = sem foto. */
@@ -87,6 +87,7 @@ export function estadoVazio(grupoId) {
     msgPorId: new Map(),
     // pub -> { pub, nome, foto, status: null|'pendente'|'aceito'|'banido', cargo: 'dono'|'admin'|'membro', janelas, pedidoEm, silenciadoVoz, no }
     // janelas: [{ de: hlc, ate: seq }] — entradas do autor só valem se hlc >= de e seq <= ate em alguma janela.
+    // adminJanelas: o mesmo, para as moderações de quem é ou foi admin.
     membros: new Map(),
     sons: new Map(), // hash -> { hash, nome, emoji, mime, tamanho, duracao, autor, hlc } (efeitos sonoros)
     sonsAtivos: true, // o dono pode desligar os efeitos sonoros no grupo (grupo.sons)
@@ -106,14 +107,21 @@ export function estadoVazio(grupoId) {
 //         qualquer um → 'banido' (membro.banir). Em grupo aberto (sem aprovação), status null = aceito.
 // O banimento leva `ateSeq`: a última entrada do banido que o admin tinha visto. Entradas com seq maior
 // são descartadas por todos, mesmo com data falsa (hlc antigo) — a ordem por seq não dá para forjar.
+// O rebaixamento de admin (membro.cargo → 'membro') leva `ateSeq` do mesmo jeito, mas só corta o poder de
+// moderar: as ações de moderação do ex-admin com seq maior deixam de valer (adminJanelas), as mensagens não.
 
 const TIPOS_MEMBRO = new Set(['grupo.aprovacao', 'membro.pedir', 'membro.aceitar', 'membro.recusar', 'membro.banir', 'membro.desbanir', 'membro.cargo']);
+const TIPOS_MODERACAO = new Set(['membro.aceitar', 'membro.recusar', 'membro.banir', 'membro.desbanir']);
 const CARGOS = ['admin', 'membro'];
 
 function membro(s, pub) {
   let m = s.membros.get(pub);
   if (!m) {
-    m = { pub, nome: null, foto: null, status: null, cargo: pub === s.dono ? 'dono' : 'membro', pedidoEm: null, silenciadoVoz: false, no: false, janelas: s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }] };
+    m = {
+      pub, nome: null, foto: null, status: null, cargo: pub === s.dono ? 'dono' : 'membro', pedidoEm: null, silenciadoVoz: false, no: false,
+      janelas: s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }],
+      adminJanelas: [], // [{ de: hlc, ate: seq }] — quando foi admin (como `janelas`, mas para moderar)
+    };
     s.membros.set(pub, m);
   }
   return m;
@@ -139,6 +147,17 @@ function permitido(s, e) {
   const m = s.membros.get(e.autor);
   const janelas = m ? m.janelas : s.aprovacao ? [] : [{ de: s.abertoDesde, ate: Infinity }];
   return janelas.some((w) => e.hlc >= w.de && e.seq <= w.ate);
+}
+
+/** Uma moderação de admin está dentro de uma janela em que o autor era admin? (Outras entradas: sim.) */
+function moderacaoNaJanela(s, e) {
+  if (!TIPOS_MODERACAO.has(e.tipo) || e.autor === s.dono) return true;
+  return !!s.membros.get(e.autor)?.adminJanelas?.some((w) => e.hlc >= w.de && e.seq <= w.ate);
+}
+
+/** Fecha as janelas de admin abertas: moderações com seq maior que `ateSeq` deixam de valer. */
+function fecharAdmin(m, ateSeq) {
+  for (const w of m.adminJanelas) if (w.ate > ateSeq) w.ate = ateSeq;
 }
 
 const regrasMembro = {
@@ -170,7 +189,11 @@ const regrasMembro = {
     if (m.status !== null) return false;
     m.status = 'pendente';
     m.pedidoEm = e.hlc;
-    if (nomeValido(e.dados.nome)) m.nome = e.dados.nome;
+    if (nomeValido(e.dados.nome)) {
+      m.nome = e.dados.nome;
+      m.perfilEm = e.hlc;
+      m.log = null; // ver perfil.definir
+    }
     m.no = e.dados.no === true;
   },
 
@@ -196,6 +219,7 @@ const regrasMembro = {
     m.status = 'banido';
     m.cargo = 'membro';
     for (const w of m.janelas) if (w.ate > ateSeq) w.ate = ateSeq;
+    fecharAdmin(m, ateSeq);
   },
 
   'membro.desbanir'(s, e) {
@@ -207,8 +231,10 @@ const regrasMembro = {
   },
 
   'membro.cargo'(s, e) {
-    const { chave: alvo, cargo } = e.dados;
+    const { chave: alvo, cargo, ateSeq } = e.dados;
     if (e.autor !== s.dono || typeof alvo !== 'string' || alvo === s.dono || !CARGOS.includes(cargo)) return false;
+    // ateSeq (rebaixamento): opcional, porque versões antigas não o mandam; nesse caso o corte não acontece.
+    if (ateSeq !== undefined && (!Number.isInteger(ateSeq) || ateSeq < 0)) return false;
     const m = membro(s, alvo);
     if (m.status === 'banido') return false;
     if (cargo === 'admin' && statusDe(s, alvo) !== 'aceito') {
@@ -216,6 +242,8 @@ const regrasMembro = {
       m.status = 'aceito';
       m.janelas.push({ de: e.hlc, ate: Infinity });
     }
+    if (cargo === 'admin' && m.cargo !== 'admin') m.adminJanelas.push({ de: e.hlc, ate: Infinity });
+    if (cargo === 'membro' && ateSeq !== undefined) fecharAdmin(m, ateSeq);
     m.cargo = cargo;
   },
 };
@@ -249,6 +277,11 @@ const regras = {
     m.fundo = fundoValido(e.dados.fundo);
     m.descricao = descricaoValida(e.dados.descricao);
     m.no = e.dados.no === true; // "nó sempre ligado": um peer sem interface que guarda e repassa o histórico
+    // Quando o log definiu o perfil. O App sobrepõe nome, foto, fundo e descrição com o perfil assinado
+    // (core/perfil.js) se ele for mais novo, guardando os valores do log em m.log; o log mudou, então o
+    // que estava guardado não vale mais.
+    m.perfilEm = e.hlc;
+    m.log = null;
   },
 
   // Revogar convite: um admin troca o segredo do grupo. Só membros aceitos recebem esta entrada
@@ -407,7 +440,7 @@ function aplicar(s, e) {
 const SEGREDO_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** Muda sempre que as regras (ou o formato do estado) mudam: fotografias antigas deixam de valer. */
-export const VERSAO_ESTADO = 3;
+export const VERSAO_ESTADO = 5;
 
 /** `entradas` já validadas (assinatura/hash) e deduplicadas. */
 export function construirEstado(grupoId, entradas) {
@@ -426,10 +459,10 @@ export function construirEstado(grupoId, entradas) {
   const deMembros = resto.filter((e) => TIPOS_MEMBRO.has(e.tipo));
 
   // 1ª passagem: quem é o quê. 2ª: refaz ignorando ações de quem ficou fora da própria janela
-  // (ex.: um admin banido que publica aceites com data antiga).
+  // (ex.: um admin banido ou rebaixado que publica aceites com data antiga).
   processarMembros(s, genesis, deMembros, ctx);
   const previa = { ...s, membros: s.membros };
-  processarMembros(s, genesis, deMembros, ctx, (e) => e.tipo === 'membro.pedir' || permitido(previa, e));
+  processarMembros(s, genesis, deMembros, ctx, (e) => e.tipo === 'membro.pedir' || (permitido(previa, e) && moderacaoNaJanela(previa, e)));
 
   s.membrosAplicados = deMembros.length;
   for (const e of resto) if (!TIPOS_MEMBRO.has(e.tipo)) aplicar(s, e);

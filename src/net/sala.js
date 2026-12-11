@@ -24,6 +24,9 @@
 //                                    só vai para quem está no canal e é repassado como evento 'som' desta sala)
 //   { t: 'resumo', r }            — o que tenho do log (ver core/sync.js)
 //   { t: 'entradas', e: [...] }   — entradas do log
+//   { t: 'perfis-resumo', r }     — { pub: versao } dos perfis assinados que tenho, de membros do grupo (core/perfil.js)
+//   { t: 'perfis', d: [...] }     — perfis assinados mais novos que os do resumo do outro (ou que acabei de receber/criar)
+//                                    Só entre membros aceitos; versões antigas ignoram os dois tipos.
 //   { t: 'pedir-arquivo', hash }  — pede um anexo; resposta { ok } e, se ok, o arquivo chega via sendFile
 //
 // Arquivos chegam pelo evento 'file' do peerlink com name = hash do conteúdo (versões antigas acham o
@@ -36,7 +39,7 @@
 import Peerlink from 'peerlink';
 import { ajustarSdpOpus, ajustarEnvioAudio } from './opus.js';
 import { ajustarEnvioTela } from './video.js';
-import { faltantes, resumo, emLotes } from '../core/sync.js';
+import { faltantes, indice, nadaFalta, emLotes } from '../core/sync.js';
 import { aleatorio, utf8, hex, fromB64url } from '../core/bytes.js';
 import { MAX_NA_MEMORIA } from './parciais.js';
 import { verificar } from '../core/identidade.js';
@@ -45,6 +48,7 @@ import { TRACKERS_PADRAO } from './rede.js';
 import { RTC_CONFIG } from './ice.js';
 
 const INTERVALO_RESSINC_MS = 30_000;
+const LOTE_PERFIS = 20; // perfis por mensagem (até ~6 KB cada)
 const ESPERA_GRAVACAO_MS = 15_000; // quanto esperar o parcial fechar depois de uma falha, antes de tentar outro peer
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/; // também o formato de uma chave pública Ed25519
 const ABERTO = { completo: true, banido: false, restringir: false };
@@ -102,6 +106,8 @@ export class Sala extends EventTarget {
    * @param {(bytes: Uint8Array) => Promise<string>} o.assinar  assina com a chave local (base64url)
    * @param {(autor: string) => {completo, banido, restringir}} [o.politica]  ver core/acesso.js
    * @param {(autor: string) => Promise<object[]>} o.obterEntradas  entradas que este autor pode ver
+   * @param {(autor: string) => Promise<{resumo, maximos}>} [o.obterIndice]  core/sync.js indice() das entradas que
+   *   este autor pode ver, de preferência em cache: sem ele, o resumo é recalculado do log a cada envio
    * @param {(lista: object[]) => Promise<void>} o.receber
    * @param {(hash: string) => Promise<{blob: Blob, mime: string}|null>} o.obterArquivo
    * @param {object|null} [o.parciais]  onde gravar downloads em andamento (net/parciais.js ou no/parciais.js);
@@ -110,6 +116,8 @@ export class Sala extends EventTarget {
    * @param {object} [o.transporte]  no lugar do Peerlink próprio (conversa direta: CanalContato de net/contatos.js)
    * @param {(autor: string) => boolean} [o.soMembros]  se dado, só aceita quem passar (sala do segredo antigo,
    *   depois de revogar o convite: só quem já era membro)
+   * @param {object} [o.perfis]  troca de perfis assinados com membros aceitos (app/app.js):
+   *   resumo() → { pub: versao }; maisNovosQue(r) → [doc]; receber(docs, autor) → Promise
    */
   constructor(o) {
     super();
@@ -173,7 +181,12 @@ export class Sala extends EventTarget {
   /** Manda o resumo a todos os peers identificados (eles respondem com o que falta). */
   ressincronizar() {
     if (!this.pl) return;
-    for (const peer of this.pl.peers.values()) if (this.auth.get(peer.id)?.autor) this.enviarResumo(peer);
+    for (const peer of this.pl.peers.values()) {
+      const a = this.auth.get(peer.id);
+      if (!a?.autor) continue;
+      this.enviarResumo(peer);
+      if (a.completo) this.enviarResumoPerfis(peer);
+    }
   }
 
   // ---------- identidade ----------
@@ -207,6 +220,7 @@ export class Sala extends EventTarget {
     a.completo = p.completo;
     if (a.completo) this.enviarOla(peer);
     this.enviarResumo(peer);
+    if (a.completo) this.enviarResumoPerfis(peer);
     this.mudou();
   }
 
@@ -268,6 +282,7 @@ export class Sala extends EventTarget {
         if (p.completo) {
           this.enviarOla(peer, { pedir: true });
           this.enviarResumo(peer);
+          this.enviarResumoPerfis(peer);
         } else {
           this.presenca.delete(peer.id);
           this.pararDigitando(peer.id);
@@ -334,10 +349,21 @@ export class Sala extends EventTarget {
       }
       case 'resumo': {
         if (d.r && typeof d.r === 'object') this.dispatchEvent(new CustomEvent('resumo', { detail: { r: d.r, autor: a.autor } }));
+        // Caso comum (ressincronização a cada 30 s, nada de novo): decide pelos máximos, sem percorrer o log.
+        if (nadaFalta((await this.indiceDe(a.autor)).maximos, d.r)) return;
         const lista = faltantes(await this.obterEntradas(a.autor), d.r);
         for (const lote of emLotes(lista)) await this.enviar(peer, { t: 'entradas', e: lote });
         return;
       }
+      case 'perfis-resumo': {
+        if (!a.completo || !this.perfis || !d.r || typeof d.r !== 'object') return;
+        const docs = this.perfis.maisNovosQue(d.r);
+        for (const lote of emLotes(docs, LOTE_PERFIS)) await this.enviar(peer, { t: 'perfis', d: lote });
+        return;
+      }
+      case 'perfis':
+        if (!a.completo || !this.perfis || !Array.isArray(d.d)) return;
+        return this.perfis.receber(d.d, a.autor);
       case 'entradas':
         if (!Array.isArray(d.e)) return;
         // Chegou mensagem de quem estava digitando: o aviso some na hora.
@@ -372,11 +398,31 @@ export class Sala extends EventTarget {
   async enviarResumo(peer) {
     const autor = this.auth.get(peer.id)?.autor;
     if (!autor) return;
-    this.enviar(peer, { t: 'resumo', r: resumo(await this.obterEntradas(autor)) });
+    this.enviar(peer, { t: 'resumo', r: (await this.indiceDe(autor)).resumo });
+  }
+
+  /** Resumo e máximos do que `autor` pode ver: do cache da App, ou calculados do log. */
+  async indiceDe(autor) {
+    return this.obterIndice ? this.obterIndice(autor) : indice(await this.obterEntradas(autor));
   }
 
   enviar(peer, dados) {
     return this.pl.send(peer, dados).catch((err) => console.debug('[sala] envio falhou', err.code));
+  }
+
+  /** O que tenho de perfis (só para membros aceitos: perfis são de membros, que pendentes não veem). */
+  enviarResumoPerfis(peer) {
+    if (!this.perfis) return;
+    this.enviar(peer, { t: 'perfis-resumo', r: this.perfis.resumo() });
+  }
+
+  /** Manda perfis assinados (meu novo, ou um que acabou de chegar) a todos os membros aceitos conectados. */
+  difundirPerfis(docs) {
+    if (!this.pl || !docs.length) return;
+    for (const peer of this.pl.peers.values()) {
+      if (!this.auth.get(peer.id)?.completo) continue;
+      for (const lote of emLotes(docs, LOTE_PERFIS)) this.enviar(peer, { t: 'perfis', d: lote });
+    }
   }
 
   /** Manda entradas novas (criadas aqui) para todos os peers conectados. */

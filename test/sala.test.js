@@ -424,3 +424,32 @@ describe('Sala: efeitos sonoros', () => {
     expect(enviados.filter((m) => m.dados.t === 'som')).toEqual([{ para: 'p1', dados: { t: 'som', canal: 'sala', hash } }]);
   });
 });
+
+describe('Sala: sincronização com índice em cache', () => {
+  const e = (autor, seq, t) => ({ autor, seq, id: `${autor}${seq}`, hlc: `170000000000${t}-000000` });
+
+  it('usa obterIndice para o resumo e não percorre o log quando nada falta ao outro', async () => {
+    const ana = await chaves();
+    const log = [e('x', 1, 1), e('x', 2, 2)];
+    const obterEntradas = vi.fn(async () => log);
+    const obterIndice = vi.fn(async () => ({ resumo: { x: 2 }, maximos: { x: 2 } }));
+    const { sala, enviados } = await novaSala({ obterEntradas, obterIndice });
+    const p = await conectar(sala, enviados, 'p1', ana);
+    expect(enviados.find((m) => m.dados.t === 'resumo').dados.r).toEqual({ x: 2 });
+    expect(obterEntradas).not.toHaveBeenCalled();
+
+    await sala.tratar(p, msg({ t: 'resumo', r: { x: 2 } })); // em dia: nada a mandar
+    expect(obterEntradas).not.toHaveBeenCalled();
+    expect(enviados.filter((m) => m.dados.t === 'entradas')).toEqual([]);
+
+    await sala.tratar(p, msg({ t: 'resumo', r: { x: 1 } })); // falta a 2
+    expect(enviados.filter((m) => m.dados.t === 'entradas').map((m) => m.dados.e.map((x) => x.id))).toEqual([['x2']]);
+  });
+
+  it('sem obterIndice, calcula do log (como antes)', async () => {
+    const ana = await chaves();
+    const { sala, enviados } = await novaSala({ obterEntradas: async () => [e('x', 1, 1), e('x', 3, 3)] });
+    await conectar(sala, enviados, 'p1', ana);
+    expect(enviados.find((m) => m.dados.t === 'resumo').dados.r).toEqual({ x: 1 });
+  });
+});

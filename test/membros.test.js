@@ -154,6 +154,60 @@ describe('membros: banimento', () => {
     await L.por('bia', 5, 'membro.aceitar', { chave: L.pub('caio') }); // seq 2 > ateSeq 1, data falsa
     expect(statusDe(L.estado(), L.pub('caio'))).toBe('pendente');
   });
+
+  it('admin rebaixado não modera com data falsa de antes do rebaixamento (mas continua membro)', async () => {
+    const L = await novoLog();
+    await L.por('bia', 2, 'membro.pedir', {});
+    await L.por('dono', 3, 'membro.cargo', { chave: L.pub('bia'), cargo: 'admin' });
+    await L.por('dono', 10, 'membro.cargo', { chave: L.pub('bia'), cargo: 'membro', ateSeq: 1 });
+    await L.por('caio', 4, 'membro.pedir', {});
+    await L.por('davi', 4, 'membro.pedir', {});
+    await L.por('bia', 5, 'membro.aceitar', { chave: L.pub('caio') }); // seq 2 > ateSeq 1, data falsa
+    await L.por('bia', 6, 'membro.banir', { chave: L.pub('davi'), ateSeq: 1 }); // seq 3, idem
+    await L.msg('bia', 11, 'ainda falo');
+    const s = L.estado();
+    expect(statusDe(s, L.pub('caio'))).toBe('pendente');
+    expect(statusDe(s, L.pub('davi'))).toBe('pendente');
+    expect(statusDe(s, L.pub('bia'))).toBe('aceito');
+    expect(ehAdmin(s, L.pub('bia'))).toBe(false);
+    expect(L.textos()).toEqual(['ainda falo']);
+  });
+
+  it('o que o admin fez antes de ser rebaixado continua valendo', async () => {
+    const L = await novoLog();
+    await L.por('bia', 2, 'membro.pedir', {});
+    await L.por('dono', 3, 'membro.cargo', { chave: L.pub('bia'), cargo: 'admin' });
+    await L.por('caio', 4, 'membro.pedir', {});
+    await L.por('bia', 5, 'membro.aceitar', { chave: L.pub('caio') }); // seq 2
+    await L.por('dono', 10, 'membro.cargo', { chave: L.pub('bia'), cargo: 'membro', ateSeq: 2 });
+    expect(statusDe(L.estado(), L.pub('caio'))).toBe('aceito');
+  });
+
+  it('promovido de novo, volta a moderar (só depois da nova promoção)', async () => {
+    const L = await novoLog();
+    await L.por('bia', 2, 'membro.pedir', {});
+    await L.por('dono', 3, 'membro.cargo', { chave: L.pub('bia'), cargo: 'admin' });
+    await L.por('dono', 10, 'membro.cargo', { chave: L.pub('bia'), cargo: 'membro', ateSeq: 1 });
+    await L.por('dono', 20, 'membro.cargo', { chave: L.pub('bia'), cargo: 'admin' });
+    await L.por('caio', 4, 'membro.pedir', {});
+    await L.por('davi', 4, 'membro.pedir', {});
+    await L.por('bia', 5, 'membro.aceitar', { chave: L.pub('davi') }); // data falsa, antes da nova promoção
+    await L.por('bia', 21, 'membro.aceitar', { chave: L.pub('caio') });
+    const s = L.estado();
+    expect(statusDe(s, L.pub('caio'))).toBe('aceito');
+    expect(statusDe(s, L.pub('davi'))).toBe('pendente');
+  });
+
+  it('rebaixamento sem ateSeq (versões antigas) é aceito, sem cortar; ateSeq inválido é recusado', async () => {
+    const L = await novoLog();
+    await L.por('bia', 2, 'membro.pedir', {});
+    await L.por('dono', 3, 'membro.cargo', { chave: L.pub('bia'), cargo: 'admin' });
+    await L.por('dono', 10, 'membro.cargo', { chave: L.pub('bia'), cargo: 'membro' });
+    await L.por('dono', 11, 'membro.cargo', { chave: L.pub('caio'), cargo: 'admin', ateSeq: -1 });
+    const s = L.estado();
+    expect(ehAdmin(s, L.pub('bia'))).toBe(false);
+    expect(ehAdmin(s, L.pub('caio'))).toBe(false);
+  });
 });
 
 describe('acesso: o que cada peer recebe', () => {

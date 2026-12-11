@@ -31,22 +31,39 @@ export function abrirBanco(perfil = 'principal') {
     // conversas diretas (app/contatos.js). Grupos ganham o campo opcional `dm` (chave do contato), sem índice.
     contatos: 'pub',
   });
+  db.version(6).stores({
+    // { pub, doc, legado, renovado, recebidoEm } — perfis conhecidos, com validade (app/perfis.js).
+    // Arquivos ganham a origem 'perfil' (foto e fundo de outros, limpos quando nenhum perfil os usa).
+    perfis: 'pub',
+  });
   return db;
 }
 
 /**
- * Insere entradas já validadas. Ignora duplicatas e entradas que conflitam com outra
- * já guardada no mesmo (grupo, autor, seq). Devolve só as realmente novas.
+ * Insere entradas já validadas. Ignora duplicatas. Devolve só as realmente novas.
+ *
+ * Conflito: duas entradas diferentes com o mesmo (grupo, autor, seq), assinadas pelo mesmo autor (de má-fé,
+ * ou um seq reaproveitado). Todos ficam com a de MENOR id, seja qual for a ordem de chegada: sem essa regra,
+ * cada peer guardava a primeira que viu e o estado do grupo divergia para sempre (o resumo da sincronização
+ * só compara seqs, então ninguém pede a outra versão).
+ * Se `conflitos` for dado, recebe: removidas (ids que saíram do banco, trocados pela vencedora) e
+ * reenviar (as vencedoras, para difundir aos peers que ainda tenham a perdedora).
  */
-export async function inserirEntradas(db, g, lista) {
+export async function inserirEntradas(db, g, lista, conflitos = null) {
   const novas = [];
   await db.transaction('rw', db.entradas, async () => {
     for (const e of lista) {
       if (await db.entradas.get(e.id)) continue;
       const conflito = await db.entradas.where('[g+autor+seq]').equals([g, e.autor, e.seq]).first();
       if (conflito) {
-        console.warn('[faladai] entrada conflitante ignorada', e.autor, e.seq);
-        continue;
+        console.warn('[faladai] entradas conflitantes (mesmo autor e seq)', e.autor, e.seq);
+        if (conflito.id < e.id) {
+          conflitos?.reenviar.push(conflito.e); // a minha vence: quem mandou a outra precisa desta
+          continue;
+        }
+        await db.entradas.delete(conflito.id);
+        conflitos?.removidas.push(conflito.id);
+        conflitos?.reenviar.push(e);
       }
       await db.entradas.add({ id: e.id, g, autor: e.autor, seq: e.seq, hlc: e.hlc, e });
       novas.push(e);

@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import { usarApp, doApp } from '../contexto.js';
-import { reduzirFoto, urlDaFoto } from '../fotos.js';
+import { reduzirFoto, urlDaFoto, gerarMini } from '../fotos.js';
 import { MAX_FUNDO, TEXTO_MAX_FUNDO, MAX_DESCRICAO } from '../../core/estado.js';
 import Avatar from '../comum/Avatar.vue';
 import { curta } from '../../core/identidade.js';
@@ -60,7 +60,8 @@ async function aoEscolherFundo(ev) {
   if (!arquivo) return;
   if (arquivo.size > MAX_FUNDO) return alert(`Imagem grande demais (${(arquivo.size / 1024 / 1024).toFixed(1).replace('.', ',')} MB): o fundo pode ter até ${TEXTO_MAX_FUNDO}.`);
   enviandoFundo.value = true;
-  await agir(() => app.definirFundo(arquivo));
+  const mini = await gerarMini(arquivo); // rascunho para os outros, enquanto o fundo não chega
+  await agir(() => app.definirFundo(arquivo, { mini }));
   enviandoFundo.value = false;
 }
 const removerFundo = () => agir(() => app.definirFundo(null), 'Remover o fundo do seu perfil?');
